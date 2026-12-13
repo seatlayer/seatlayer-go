@@ -453,20 +453,20 @@ type EventConfigurationBindingUpdateParams struct {
 // TicketRelease is the live response shape. Consumed and Remaining are
 // calculated by the service and therefore are not accepted by replacement.
 type TicketRelease struct {
-	ID            string  `json:"id"`
-	Position      int     `json:"position"`
-	Name          string  `json:"name"`
-	CategoryKey   *string `json:"categoryKey"`
-	Price         int     `json:"price"`
-	PreviousPrice *int    `json:"previousPrice"`
-	Quota         *int    `json:"quota"`
-	StartsAt      *int64  `json:"startsAt"`
-	EndsAt        *int64  `json:"endsAt"`
-	Action        string  `json:"action"`
-	ActionURL     *string `json:"actionUrl"`
-	SoldOutAt     *int64  `json:"soldOutAt"`
-	Consumed      *int    `json:"consumed,omitempty"`
-	Remaining     *int    `json:"remaining"`
+	ID            string   `json:"id"`
+	Position      int      `json:"position"`
+	Name          string   `json:"name"`
+	CategoryKey   *string  `json:"categoryKey"`
+	Price         float64  `json:"price"`
+	PreviousPrice *float64 `json:"previousPrice"`
+	Quota         *int     `json:"quota"`
+	StartsAt      *int64   `json:"startsAt"`
+	EndsAt        *int64   `json:"endsAt"`
+	Action        string   `json:"action"`
+	ActionURL     *string  `json:"actionUrl"`
+	SoldOutAt     *int64   `json:"soldOutAt"`
+	Consumed      *int     `json:"consumed,omitempty"`
+	Remaining     *int     `json:"remaining"`
 }
 
 type TicketReleaseList struct {
@@ -480,8 +480,8 @@ type TicketReleaseReplaceInput struct {
 	ID            NullableField[string]
 	Name          string
 	CategoryKey   NullableField[string]
-	Price         int
-	PreviousPrice NullableField[int]
+	Price         float64
+	PreviousPrice NullableField[float64]
 	Quota         NullableField[int]
 	StartsAt      NullableField[int64]
 	EndsAt        NullableField[int64]

@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.10.0 (2026-12-14)
+
+- Offer prices can have cents. `TicketRelease.Price` and `PreviousPrice`, and the same fields on
+  `TicketReleaseReplaceInput`, are now `float64` (were `int`), so `ListTicketReleases` reads an offer
+  priced 12.50 and `UpdateTicketReleases` can send one. Whole prices read and send exactly as before.
+  **Breaking at compile time:** code that assigns these fields to an `int`, or passes
+  `FieldValue(30)` for `PreviousPrice`, needs `float64` (`FieldValue(30.0)`). Version 0.9.0 fails to
+  decode an offer list that holds a price with cents; upgrade before your events use such prices.
+- The `User-Agent` header now carries the version (`seatlayer-go/0.10.0`); `Version` exports it.
+
 ## 0.9.0 (2026-11-11)
 
 - Season seats: `Seasons.SetAsideBlock` (`POST /v1/seasons/:key/block`), `Seasons.RetrieveBlock`

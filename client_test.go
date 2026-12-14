@@ -1269,3 +1269,32 @@ func TestOptionalFieldsAreOmittedNotNulled(t *testing.T) {
 		}
 	}
 }
+
+func TestTicketReleasePricesWithCents(t *testing.T) {
+	client, calls := newTestClient(t, []stub{
+		{status: 200, body: `{"releases":[{"id":"rel_0123456789ab","position":1,"name":"Early","categoryKey":null,"price":12.5,"previousPrice":19.99,"quota":null,"startsAt":null,"endsAt":null,"action":"buy","actionUrl":null,"soldOutAt":null,"remaining":null},{"id":"rel_0123456789ac","position":2,"name":"Standard","categoryKey":null,"price":25,"previousPrice":null,"quota":null,"startsAt":null,"endsAt":null,"action":"buy","actionUrl":null,"soldOutAt":null,"remaining":null}]}`},
+		{status: 200, body: `{"releases":[]}`},
+	})
+
+	listed, err := client.Events.ListTicketReleases(context.Background(), "ev_1")
+	if err != nil || len(listed.Releases) != 2 {
+		t.Fatalf("list releases = %#v, %v", listed, err)
+	}
+	early, standard := listed.Releases[0], listed.Releases[1]
+	if early.Price != 12.5 || early.PreviousPrice == nil || *early.PreviousPrice != 19.99 {
+		t.Fatalf("early = %#v", early)
+	}
+	if standard.Price != 25 || standard.PreviousPrice != nil {
+		t.Fatalf("standard = %#v", standard)
+	}
+
+	_, err = client.Events.UpdateTicketReleases(context.Background(), "ev_1", []TicketReleaseReplaceInput{{
+		Name: "Early", Price: 12.5, PreviousPrice: FieldValue(19.99),
+	}})
+	if err != nil {
+		t.Fatalf("replace releases: %v", err)
+	}
+	if body := call(t, calls, 1).body; !strings.Contains(body, `"price":12.5`) || !strings.Contains(body, `"previousPrice":19.99`) {
+		t.Fatalf("replace body = %s", body)
+	}
+}

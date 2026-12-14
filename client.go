@@ -58,7 +58,11 @@ const (
 	// DefaultTimeout applies per attempt.
 	DefaultTimeout = 30 * time.Second
 
-	userAgent = "seatlayer-go"
+	// Version is this module's release; the User-Agent carries it so the API can
+	// tell SDK versions apart.
+	Version = "0.10.0"
+
+	userAgent = "seatlayer-go/" + Version
 )
 
 // idempotencyKeyPattern is the API's own charset for Idempotency-Key.

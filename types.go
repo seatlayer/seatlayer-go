@@ -318,10 +318,14 @@ type WebhookList struct {
 type WebhookCreateEnvelope struct {
 	Sub    WebhookSubscription `json:"sub"`
 	Secret string              `json:"secret"`
+	// What your address answered, when SeatLayer sent it a test delivery.
+	Test *WebhookTestResult `json:"test,omitempty"`
 }
 
 type WebhookEnvelope struct {
 	Sub WebhookSubscription `json:"sub"`
+	// What your address answered, when SeatLayer sent it a test delivery.
+	Test *WebhookTestResult `json:"test,omitempty"`
 }
 
 type WebhookDelivery struct {

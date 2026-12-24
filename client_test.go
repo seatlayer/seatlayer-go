@@ -1170,7 +1170,8 @@ func TestWebhookEnvelopesAndDeliveryFilters(t *testing.T) {
 		`"mode":"test","environment":null,"uptime7d":null}`
 	client, calls := newTestClient(t, []stub{
 		{status: 200, body: `{"subs":[` + sub + `]}`},
-		{status: 201, body: `{"sub":` + sub + `,"secret":"whsec_once"}`},
+		{status: 201, body: `{"sub":` + sub + `,"secret":"whsec_once",` +
+			`"test":{"status":503,"ok":false,"event":"ping"}}`},
 		{status: 200, body: `{"sub":` + strings.Replace(sub, `"disabled":false`, `"disabled":true`, 1) + `}`},
 		{status: 200, body: `{"deliveries":[],"nextBefore":100}`},
 	})
@@ -1183,7 +1184,7 @@ func TestWebhookEnvelopesAndDeliveryFilters(t *testing.T) {
 		context.Background(), "https://hooks.example/seatlayer",
 		[]WebhookEventName{WebhookEventSeatBooked},
 	)
-	if err != nil || created.Secret != "whsec_once" {
+	if err != nil || created.Secret != "whsec_once" || created.Test == nil || created.Test.Status != 503 {
 		t.Fatalf("webhook create = %#v, %v", created, err)
 	}
 	disabled := true

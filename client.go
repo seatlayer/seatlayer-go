@@ -82,8 +82,10 @@ var idempotencyKeyPattern = regexp.MustCompile(`^[A-Za-z0-9._:-]{1,128}$`)
 type Client struct {
 	Charts            *ChartsService
 	Channels          *ChannelsService
+	Customers         *CustomersService
 	Events            *EventsService
 	EventSeries       *EventSeriesService
+	Guests            *GuestsService
 	Holders           *HoldersService
 	Inventory         *InventoryService
 	Orders            *OrdersService
@@ -164,8 +166,10 @@ func New(secretKey string, options ...Option) (*Client, error) {
 
 	client.Charts = &ChartsService{client: client}
 	client.Channels = &ChannelsService{client: client}
+	client.Customers = &CustomersService{client: client}
 	client.Events = &EventsService{client: client}
 	client.EventSeries = &EventSeriesService{client: client}
+	client.Guests = &GuestsService{client: client}
 	client.Holders = &HoldersService{client: client}
 	client.Inventory = &InventoryService{client: client}
 	client.Orders = &OrdersService{client: client}
@@ -185,6 +189,12 @@ func (c *Client) Mode() string { return c.mode }
 // Ready runs the dependency-aware readiness probe.
 func (c *Client) Ready(ctx context.Context) (map[string]any, error) {
 	return c.Do(ctx, http.MethodGet, "/health/ready", nil, nil, "")
+}
+
+// Me checks the secret key and reads the organization, mode and scopes it
+// belongs to.
+func (c *Client) Me(ctx context.Context) (map[string]any, error) {
+	return c.Do(ctx, http.MethodGet, "/v1/me", nil, nil, "")
 }
 
 // Do is the escape hatch for surface this SDK does not wrap yet. Reads retain
@@ -418,6 +428,10 @@ func (c *Client) delete(ctx context.Context, path string) (map[string]any, error
 	return c.Do(ctx, http.MethodDelete, path, nil, nil, "")
 }
 
+func (c *Client) deleteBody(ctx context.Context, path string, body any) (map[string]any, error) {
+	return c.Do(ctx, http.MethodDelete, path, nil, body, "")
+}
+
 func (c *Client) deleteQuery(
 	ctx context.Context, path string, query url.Values,
 ) (map[string]any, error) {
@@ -560,6 +574,53 @@ func pointerOrNil[T any](value *T) any {
 		return nil
 	}
 	return *value
+}
+
+// flagOrNil sends 1 for a set filter flag, and nothing for an unset one.
+func flagOrNil(value bool) any {
+	if !value {
+		return nil
+	}
+	return 1
+}
+
+func setFlag(values url.Values, key string, value bool) {
+	if value {
+		values.Set(key, "1")
+	}
+}
+
+func valuesOrNil[V any](values map[string]V) any {
+	if len(values) == 0 {
+		return nil
+	}
+	return values
+}
+
+// requestValuer is a nested request object that knows its own wire shape.
+type requestValuer interface{ requestValue() map[string]any }
+
+// requestValues encodes a required list; an empty one is sent as [].
+func requestValues[T requestValuer](values []T) []map[string]any {
+	out := make([]map[string]any, len(values))
+	for i, value := range values {
+		out[i] = value.requestValue()
+	}
+	return out
+}
+
+func requestValuesOrNil[T requestValuer](values []T) any {
+	if len(values) == 0 {
+		return nil
+	}
+	return requestValues(values)
+}
+
+func requestValueOrNil[T requestValuer](value *T) any {
+	if value == nil {
+		return nil
+	}
+	return (*value).requestValue()
 }
 
 // decodeResponse projects the transport's forward-compatible JSON object into

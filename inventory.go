@@ -254,6 +254,53 @@ func (s *InventoryService) UnblockAll(ctx context.Context, eventKey string) (map
 	return s.client.post(ctx, s.path(eventKey, "/unblock-all"), nil, "")
 }
 
+// BlockBestAvailableParams picks the best free objects to block. Zero values
+// are left out, except Qty, ReleaseAt and BlockRef.
+type BlockBestAvailableParams struct {
+	// How many objects to block.
+	Qty int
+	// When the block ends, in epoch milliseconds.
+	ReleaseAt int64
+	// Your own reference, up to 160 characters. Send it with the labels to book
+	// these seats later.
+	BlockRef string
+	// Only this category.
+	CategoryKey string
+	// Only this zone.
+	ZoneID string
+	// Objects to sit near: 1 to 10 labels.
+	NearLabels []string
+	// Whether to prefer seats on an aisle.
+	PreferAisle bool
+	// Sales channels to pick from.
+	ChannelIDs []string
+	// Whether to pick from every channel.
+	IgnoreChannelRestrictions bool
+	// Reason kept in the event log.
+	Reason string
+}
+
+// BlockBestAvailable picks the best free objects and blocks them until a set
+// time. Send the same BlockRef with the labels to book these seats later. It is
+// single-attempt.
+func (s *InventoryService) BlockBestAvailable(
+	ctx context.Context, eventKey string, p BlockBestAvailableParams,
+) (map[string]any, error) {
+	body := params(
+		"qty", p.Qty,
+		"releaseAt", p.ReleaseAt,
+		"blockRef", p.BlockRef,
+		"categoryKey", stringOrNil(p.CategoryKey),
+		"zoneId", stringOrNil(p.ZoneID),
+		"nearLabels", sliceOrNil(p.NearLabels),
+		"preferAisle", boolOrNil(p.PreferAisle),
+		"channelIds", sliceOrNil(p.ChannelIDs),
+		"ignoreChannelRestrictions", boolOrNil(p.IgnoreChannelRestrictions),
+		"reason", stringOrNil(p.Reason),
+	)
+	return s.client.post(ctx, s.path(eventKey, "/best-available-block"), body, "")
+}
+
 // RetrieveAvailability reads per-object availability rules.
 func (s *InventoryService) RetrieveAvailability(ctx context.Context, eventKey string) (map[string]any, error) {
 	return s.client.get(ctx, s.path(eventKey, "/availability"), nil)
@@ -303,6 +350,69 @@ func (s *InventoryService) RetrieveBooking(
 		return nil, err
 	}
 	return s.client.get(ctx, s.path(eventKey, "/bookings/"+escape(ref)), nil)
+}
+
+// PutUpForResaleParams puts booked objects up for resale.
+type PutUpForResaleParams struct {
+	// Object labels: 1 to 500.
+	Objects []string
+	// Your own listing id; the API makes one when it is left out.
+	ListingID string
+}
+
+// PutUpForResale puts booked objects up for resale. It is single-attempt.
+func (s *InventoryService) PutUpForResale(
+	ctx context.Context, eventKey string, p PutUpForResaleParams,
+) (map[string]any, error) {
+	return s.client.put(ctx, s.path(eventKey, "/actions/put-up-for-resale"),
+		params("objects", p.Objects, "listingId", stringOrNil(p.ListingID)))
+}
+
+// RemoveFromResale takes objects off the resale market. It is single-attempt.
+func (s *InventoryService) RemoveFromResale(
+	ctx context.Context, eventKey string, objects []string,
+) (map[string]any, error) {
+	return s.client.put(ctx, s.path(eventKey, "/actions/remove-from-resale"),
+		params("objects", objects))
+}
+
+// ListResaleListings lists the objects on the resale market now.
+func (s *InventoryService) ListResaleListings(
+	ctx context.Context, eventKey string,
+) (map[string]any, error) {
+	return s.client.get(ctx, s.path(eventKey, "/resale-listings"), nil)
+}
+
+// RetrieveResaleSummary counts the resale market, and the seats resold since a
+// time. A since of 0 counts the last 24 hours.
+func (s *InventoryService) RetrieveResaleSummary(
+	ctx context.Context, eventKey string, since int64,
+) (map[string]any, error) {
+	query := url.Values{}
+	setInt64IfNotZero(query, "since", since)
+	return s.client.get(ctx, s.path(eventKey, "/resale-summary"), query)
+}
+
+// BookingChangeListParams pages booking and cancellation activity.
+type BookingChangeListParams struct {
+	// The "checkpoint" or "nextAfter" of an earlier answer.
+	After int64
+	// Page size, capped at 200.
+	Limit int
+}
+
+// ListBookingChanges lists booking and cancellation activity after a
+// checkpoint, oldest first. Keep the "checkpoint" of one answer and send it as
+// After the next time to read only what is new. Pass nil for the first page.
+func (s *InventoryService) ListBookingChanges(
+	ctx context.Context, eventKey string, p *BookingChangeListParams,
+) (map[string]any, error) {
+	query := url.Values{}
+	if p != nil {
+		setInt64IfNotZero(query, "after", p.After)
+		setIntIfPositive(query, "limit", p.Limit)
+	}
+	return s.client.get(ctx, s.path(eventKey, "/booking-changes"), query)
 }
 
 func normalizeBookingRef(value string) (string, error) {

@@ -68,6 +68,12 @@ func (s *WebhooksService) Delete(ctx context.Context, webhookID string) error {
 	return err
 }
 
+// RotateSecret replaces a webhook's signing secret. The new secret is returned
+// once; the webhook and its history stay as they are. It is single-attempt.
+func (s *WebhooksService) RotateSecret(ctx context.Context, webhookID string) (map[string]any, error) {
+	return s.client.post(ctx, "/v1/webhooks/"+escape(webhookID)+"/rotate-secret", nil, "")
+}
+
 // WebhookDeliveryListParams filters and pages delivery attempts.
 type WebhookDeliveryListParams struct {
 	Limit  int
@@ -107,6 +113,15 @@ func (s *WebhooksService) ListDeliveries(
 		return WebhookDeliveryPage{}, err
 	}
 	return decodeResponse[WebhookDeliveryPage](response)
+}
+
+// ReplayDelivery sends one stored delivery again, to its own webhook only. It
+// is single-attempt.
+func (s *WebhooksService) ReplayDelivery(
+	ctx context.Context, webhookID, deliveryID string,
+) (map[string]any, error) {
+	return s.client.post(ctx, "/v1/webhooks/"+escape(webhookID)+"/deliveries/"+escape(deliveryID)+"/retry",
+		nil, "")
 }
 
 func webhookEventsOrNil(events []WebhookEventName) any {

@@ -80,6 +80,43 @@ func (s *PerformanceGroupsService) Retrieve(
 	return s.client.get(ctx, performanceGroupPath(performanceGroupKey, ""), nil)
 }
 
+// PerformanceGroupUpdateParams changes a performance group. Zero values are
+// left out, except ExpectedRevision.
+type PerformanceGroupUpdateParams struct {
+	// Revision from the latest performance group read.
+	ExpectedRevision int
+	// New name.
+	Name string
+	// Your own reference, or FieldNull to clear it.
+	ExternalRef NullableField[string]
+	// "same_seat" or "per_performance".
+	SelectionMode string
+	// "private", "unlisted" or "public".
+	Audience string
+	// "closed", "open" or "paused".
+	SalesState string
+	// "seatlayer", "integrator", or FieldNull to clear it.
+	CheckoutMode NullableField[string]
+}
+
+// Update updates a performance group's name and sales settings. The expected
+// revision stops two writers overwriting each other. It is single-attempt.
+func (s *PerformanceGroupsService) Update(
+	ctx context.Context, performanceGroupKey string, p PerformanceGroupUpdateParams,
+) (map[string]any, error) {
+	body := nullableFields(params(
+		"expectedRevision", p.ExpectedRevision,
+		"name", stringOrNil(p.Name),
+		"selectionMode", stringOrNil(p.SelectionMode),
+		"audience", stringOrNil(p.Audience),
+		"salesState", stringOrNil(p.SalesState),
+	),
+		fieldRequestValue("externalRef", p.ExternalRef),
+		fieldRequestValue("checkoutMode", p.CheckoutMode),
+	)
+	return s.client.patch(ctx, performanceGroupPath(performanceGroupKey, ""), body)
+}
+
 // Delete removes a draft run only. Activated runs retain their audit identity.
 func (s *PerformanceGroupsService) Delete(ctx context.Context, performanceGroupKey string) error {
 	_, err := s.client.delete(ctx, performanceGroupPath(performanceGroupKey, ""))

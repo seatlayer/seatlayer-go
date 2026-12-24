@@ -476,7 +476,12 @@ func TestSeason2aOperationsCoverTheSpec(t *testing.T) {
 }
 
 func TestSeason2aOperationsSendExactRequests(t *testing.T) {
-	for _, tc := range newOperationCases() {
+	assertExactRequests(t, newOperationCases())
+}
+
+func assertExactRequests(t *testing.T, cases []operationCase) {
+	t.Helper()
+	for _, tc := range cases {
 		t.Run(tc.group+"/"+tc.name, func(t *testing.T) {
 			client, calls := newTestClient(t, []stub{tc.stub()})
 			if _, err := tc.call(context.Background(), client); err != nil {
@@ -506,10 +511,15 @@ func TestSeason2aOperationsSendExactRequests(t *testing.T) {
 	}
 }
 
+func TestSeason2aOperationsRetryOnlyWhenReplaySafe(t *testing.T) {
+	assertRetryOnlyWhenReplaySafe(t, newOperationCases())
+}
+
 // Header-replay operations retry with the same key; reads retry; every other
 // mutation (domain-exact and unsupported alike) is single-attempt.
-func TestSeason2aOperationsRetryOnlyWhenReplaySafe(t *testing.T) {
-	for _, tc := range newOperationCases() {
+func assertRetryOnlyWhenReplaySafe(t *testing.T, cases []operationCase) {
+	t.Helper()
+	for _, tc := range cases {
 		t.Run(tc.group+"/"+tc.name, func(t *testing.T) {
 			limited := stub{status: 429, body: `{"error":"rate_limited"}`, headers: map[string]string{"Retry-After": "0"}}
 			client, calls := newTestClient(t, []stub{limited, tc.stub()})

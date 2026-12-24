@@ -244,6 +244,60 @@ func (s *EventsService) Archive(ctx context.Context, eventKey string) (map[strin
 	return s.client.post(ctx, "/v1/events/"+escape(eventKey)+"/archive", nil, "")
 }
 
+// Unarchive restores an archived event. Buyer sales stay paused until you open
+// them again. It is single-attempt.
+func (s *EventsService) Unarchive(ctx context.Context, eventKey string) (map[string]any, error) {
+	return s.client.post(ctx, "/v1/events/"+escape(eventKey)+"/unarchive", nil, "")
+}
+
+// End ends an event: no more sales anywhere, the box office included. It is
+// single-attempt.
+func (s *EventsService) End(ctx context.Context, eventKey string) (map[string]any, error) {
+	return s.client.post(ctx, "/v1/events/"+escape(eventKey)+"/end", nil, "")
+}
+
+// EventCopyParams changes a copy of an event. Zero values keep what the event
+// has.
+type EventCopyParams struct {
+	// The copy's name.
+	Name string
+	// The copy's event key.
+	Slug string
+	// The copy's start in epoch milliseconds, or FieldNull for none.
+	StartsAt NullableField[int64]
+	// Whether to carry the seats you blocked. Defaults to true. Nil leaves it
+	// out.
+	CopyBlocks *bool
+	// Whether to carry channels and their seats, never their access links.
+	// Defaults to false. Nil leaves it out.
+	CopyChannels *bool
+	// IdempotencyKey is reused on every retry. Empty generates one.
+	IdempotencyKey string
+}
+
+// Copy copies an event and its settings, and optionally its blocked seats and
+// channels. It is retried safely with one Idempotency-Key. Pass nil to keep the
+// event's own values.
+func (s *EventsService) Copy(
+	ctx context.Context, eventKey string, p *EventCopyParams,
+) (map[string]any, error) {
+	var body any
+	idempotencyKey := ""
+	if p != nil {
+		body = nullableFields(params(
+			"name", stringOrNil(p.Name),
+			"slug", stringOrNil(p.Slug),
+			"copyBlocks", pointerOrNil(p.CopyBlocks),
+			"copyChannels", pointerOrNil(p.CopyChannels),
+		),
+			fieldRequestValue("startsAt", p.StartsAt),
+		)
+		idempotencyKey = p.IdempotencyKey
+	}
+	return s.client.postHeaderReplay(ctx, "/v1/events/"+escape(eventKey)+"/duplicate",
+		body, idempotencyKey)
+}
+
 // ListTicketReleases returns releases with server-computed quota consumption.
 func (s *EventsService) ListTicketReleases(ctx context.Context, eventKey string) (TicketReleaseList, error) {
 	response, err := s.client.get(ctx, "/v1/events/"+escape(eventKey)+"/releases", nil)

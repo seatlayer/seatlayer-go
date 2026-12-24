@@ -60,9 +60,16 @@ const (
 
 	// Version is this module's release; the User-Agent carries it so the API can
 	// tell SDK versions apart.
-	Version = "0.10.0"
+	Version = "0.11.0"
 
 	userAgent = "seatlayer-go/" + Version
+
+	// The longest Retry-After the client sleeps through on its own, in seconds. A
+	// rate-limit window rolls over within a minute. A longer wait goes back to the
+	// caller as the error, which carries the number, instead of blocking a request
+	// handler for it.
+	maxRateLimitWait   = 60
+	maxUnavailableWait = 10
 )
 
 // idempotencyKeyPattern is the API's own charset for Idempotency-Key.
@@ -304,6 +311,9 @@ func (c *Client) send(
 			return nil, 0, fmt.Errorf("seatlayer: building request: %w", err)
 		}
 		request.Header = header.Clone()
+		if !retryAllowed {
+			sendOnce(request)
+		}
 
 		response, err := c.httpClient.Do(request)
 		if err != nil {
@@ -313,7 +323,7 @@ func (c *Client) send(
 			}
 			lastErr = &ConnectionError{Op: method + " " + path, Err: err}
 			if retryAllowed && attempt < c.maxRetries-1 {
-				if err := sleepCtx(ctx, backoff(attempt, -1)); err != nil {
+				if err := sleepCtx(ctx, jitter(attempt)); err != nil {
 					return nil, 0, err
 				}
 				continue
@@ -323,10 +333,12 @@ func (c *Client) send(
 
 		responseBody, readErr := io.ReadAll(response.Body)
 		response.Body.Close()
-		if readErr != nil {
+		// A cut error answer still has its status, which says more than the cut
+		// does, so only a cut success counts as a failed connection.
+		if readErr != nil && response.StatusCode < 400 {
 			lastErr = &ConnectionError{Op: method + " " + path, Err: readErr}
 			if retryAllowed && attempt < c.maxRetries-1 {
-				if err := sleepCtx(ctx, backoff(attempt, -1)); err != nil {
+				if err := sleepCtx(ctx, jitter(attempt)); err != nil {
 					return nil, 0, err
 				}
 				continue
@@ -346,14 +358,15 @@ func (c *Client) send(
 		retryAfter := parseRetryAfter(response.Header, errorBody)
 
 		if retryAllowed && isRetryable(response.StatusCode) && attempt < c.maxRetries-1 {
-			wait := backoff(attempt, -1)
-			if response.StatusCode == http.StatusTooManyRequests {
-				wait = time.Duration(retryAfter * float64(time.Second))
+			if wait, ok := retryDelay(response.StatusCode, attempt, retryAfter); ok {
+				if err := sleepCtx(ctx, wait); err != nil {
+					return nil, 0, err
+				}
+				continue
 			}
-			if err := sleepCtx(ctx, wait); err != nil {
-				return nil, 0, err
-			}
-			continue
+		}
+		if retryAfter < 0 {
+			retryAfter = 1
 		}
 
 		return nil, 0, errorFromResponse(
@@ -422,14 +435,48 @@ func isRetryable(status int) bool {
 		(status >= 500 && status < 600)
 }
 
-// backoff returns exponential delay with full jitter, so a fleet of workers
-// limited at the same moment does not retry in lockstep and re-limit itself.
-func backoff(attempt int, retryAfterSeconds float64) time.Duration {
-	if retryAfterSeconds >= 0 {
-		return time.Duration(retryAfterSeconds * float64(time.Second))
+// sendOnce stops net/http from sending a request again on its own.
+//
+// When a kept connection turns out to be closed, http.Transport repeats a
+// request it takes for idempotent, and an Idempotency-Key header is enough for
+// that. Here a caller's key on a single-attempt operation is only forwarded:
+// the API does not promise to replay its answer. A body the transport cannot
+// rewind is the one thing that stops it.
+func sendOnce(request *http.Request) {
+	if request.Header.Get("Idempotency-Key") == "" {
+		return
 	}
+	if request.Body == nil || request.Body == http.NoBody {
+		request.Body = io.NopCloser(bytes.NewReader(nil))
+	}
+	request.GetBody = nil
+}
+
+// jitter returns exponential delay with full jitter, so a fleet of workers
+// limited at the same moment does not retry in lockstep and re-limit itself.
+func jitter(attempt int) time.Duration {
 	ceiling := math.Min(8, 0.25*math.Pow(2, float64(attempt)))
 	return time.Duration(rand.Float64() * ceiling * float64(time.Second))
+}
+
+// retryDelay says how long to wait before the next attempt. It reports false
+// when the server asked for more than the client waits: an earlier attempt
+// could not succeed. A negative retryAfter means the server did not say.
+func retryDelay(status, attempt int, retryAfter float64) (time.Duration, bool) {
+	longest := float64(maxUnavailableWait)
+	if status == http.StatusTooManyRequests {
+		longest = maxRateLimitWait
+	}
+	switch {
+	case retryAfter > longest:
+		return 0, false
+	case retryAfter >= 0:
+		return time.Duration(retryAfter * float64(time.Second)), true
+	case status == http.StatusTooManyRequests:
+		return time.Second, true
+	default:
+		return jitter(attempt), true
+	}
 }
 
 // sleepCtx waits, but gives up immediately if the caller cancels.
@@ -447,6 +494,8 @@ func sleepCtx(ctx context.Context, d time.Duration) error {
 	}
 }
 
+// parseRetryAfter returns the seconds the server asked for, or -1 when it did
+// not say.
 func parseRetryAfter(header http.Header, body map[string]any) float64 {
 	if raw := header.Get("Retry-After"); raw != "" {
 		if seconds, err := strconv.ParseFloat(strings.TrimSpace(raw), 64); err == nil && seconds >= 0 {
@@ -454,10 +503,10 @@ func parseRetryAfter(header http.Header, body map[string]any) float64 {
 		}
 	}
 	// Fall back to the JSON field for routes that predate the headers.
-	if seconds, ok := body["retryAfterSeconds"].(float64); ok {
+	if seconds, ok := body["retryAfterSeconds"].(float64); ok && seconds >= 0 {
 		return seconds
 	}
-	return 1
+	return -1
 }
 
 func newIdempotencyKey() string {

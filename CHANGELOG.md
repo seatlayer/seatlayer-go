@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.11.0 (2026-12-24)
+
+- Fixed: a mutation sent with your own idempotency key could go out twice. `net/http` repeats a
+  request with an `Idempotency-Key` header on its own when a kept connection turns out to be
+  closed, and for operations without exact replay (`Hold`, `Book`) the API does not promise the
+  same answer. Such a mutation now goes out once.
+- `Retry-After` is honoured on a `503` as well as a `429`: up to 10 and 60 seconds. When the API
+  asks for longer, the error comes back at once instead of blocking the call for that long.
+- An error answer cut half-way through its body keeps its status and its typed error.
+
 ## 0.10.0 (2026-12-14)
 
 - Offer prices can have cents. `TicketRelease.Price` and `PreviousPrice`, and the same fields on

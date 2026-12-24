@@ -2,6 +2,31 @@
 
 ## 0.11.0 (2026-12-24)
 
+- New: guest lists. `Guests` has 30 calls that put named guests on an event (`Guests.Add`), send
+  each one a personal link (`Guests.SendLinks`), give them seats (`Guests.GiveBestSeats`), take
+  guests from another tool (`Guests.CreateSource`) and list what changed (`Guests.ListEvents`).
+- New: event prices (`Events.UpdatePricing`), a price for single seats (`Events.UpdateSeatPrices`),
+  group discounts (`Events.ReplaceGroupDiscounts`), group bookings (`Events.UpdateGroupBookings`)
+  and the tickets scanned at the door (`Events.ListCheckIns`).
+- New: `Events.Copy`, `Events.End` and `Events.Unarchive`; `PerformanceGroups.Update`;
+  `Inventory.BlockBestAvailable`; `Inventory.ListBookingChanges`, which lists each new booking and
+  cancellation once; and resale (`Inventory.PutUpForResale`).
+- New: `Customers.CreateHandoff` signs your own member in to their SeatLayer pages, `Me` reads what
+  your key belongs to, and `Charts.CreatePanoramaManifestJob` prepares 360° photos.
+- New: `Webhooks.SendTest`, `Webhooks.RotateSecret` and `Webhooks.ReplayDelivery`.
+- New: `VerifyTimedWebhook` checks the `X-SeatLayer-Timed-Signature` header and refuses a delivery
+  sent more than five minutes ago. `VerifyWebhook` works as before.
+- Constants for all 65 webhook events and all 14 manage permissions. A webhook event this version
+  does not know is no longer refused here: the API decides.
+- New options: `Events.Create` takes `SalesCloseAt`, `AutoEndAt`, `WhoCanBook`, `BookingMode` and
+  `BuyerCheckout`; best available takes `NearLabels` and `PreferAisle`; `Inventory.Book` takes
+  `BlockRef`; `Inventory.BlockWithReason` takes `Reason`; `Inventory.ListBookings` takes `Channel`,
+  `From` and `To`; `Channels.UpdateChannel` takes `PriceOverrides` and `SalesEndAt`;
+  `PerformanceGroups.Create` takes `InclusionMode`, `SelectionMode`, `Audience` and `CheckoutMode`;
+  `Orders.List` takes `Email` and `Number`; `Sessions.CreateDesignerSession` takes `Locale`. A
+  booking fee can depend on the price or the ticket type (`Events.ReplaceBookingFeeRule`), and a
+  discount code can be limited to ticket types, a number of tickets, or one use per buyer.
+- New options on `Seasons`, among them `WorkspaceID` and `SingleTicketsAt`.
 - Fixed: a mutation sent with your own idempotency key could go out twice. `net/http` repeats a
   request with an `Idempotency-Key` header on its own when a kept connection turns out to be
   closed, and for operations without exact replay (`Hold`, `Book`) the API does not promise the
@@ -13,8 +38,9 @@
   `Sessions.CreateDesignerSession` without `CanPublish` (422 `invalid_can_publish`) and
   `PerformanceGroups.CreateBuyerAccessSession` without `ChannelIDsByEvent` (422
   `invalid_channel_scope`), and `Webhooks.Update` without `Disabled` turned a paused webhook back
-  on. Fields left nil now stay off the wire there and in `Charts.Update`, `Events.UpdateChart`, `Channels.UpdateChannel`,
-  `Channels.CreateAccessLink` and `Seasons.CreateHolderImport`.
+  on. Fields left nil now stay off the wire there and in `Charts.Update`, `Events.UpdateChart`,
+  `Channels.UpdateChannel`, `Channels.CreateAccessLink` and `Seasons.CreateHolderImport`.
+- Docs: answer `401` (not `400`) to a webhook delivery that fails verification.
 
 ## 0.10.0 (2026-12-14)
 

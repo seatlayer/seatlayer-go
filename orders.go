@@ -70,7 +70,12 @@ type OrderListParams struct {
 	// HolderRef limits to one holder's orders: the Season order with this id
 	// and renewals offered to this reference.
 	HolderRef string
-	Status    string
+	// Email finds a buyer's orders.
+	Email string
+	// Number finds the one order with that number ("displayRef", as on the
+	// ticket), with or without its "#" and space.
+	Number string
+	Status string
 	// From and To bound the creation time, in epoch milliseconds.
 	From   int64
 	To     int64
@@ -121,6 +126,8 @@ func (s *OrdersService) List(ctx context.Context, p *OrderListParams) (map[strin
 		setIfNotEmpty(query, "eventKey", p.EventKey)
 		setIfNotEmpty(query, "seasonKey", p.SeasonKey)
 		setIfNotEmpty(query, "holderRef", p.HolderRef)
+		setIfNotEmpty(query, "email", p.Email)
+		setIfNotEmpty(query, "number", p.Number)
 		setIfNotEmpty(query, "status", p.Status)
 		setInt64IfNotZero(query, "from", p.From)
 		setInt64IfNotZero(query, "to", p.To)

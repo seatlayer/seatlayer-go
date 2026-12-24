@@ -81,6 +81,10 @@ type BestAvailableParams struct {
 	IgnoreChannelRestrictions bool
 	// Reason is written to the audit trail for channel use or an override.
 	Reason string
+	// NearLabels picks objects close to these ones: 1 to 10 labels.
+	NearLabels []string
+	// PreferAisle starts from the aisle.
+	PreferAisle bool
 }
 
 // HoldBestAvailable picks the best free objects and holds them.
@@ -98,6 +102,8 @@ func (s *InventoryService) HoldBestAvailable(
 		"channelIds", sliceOrNil(p.ChannelIDs),
 		"ignoreChannelRestrictions", boolOrNil(p.IgnoreChannelRestrictions),
 		"reason", stringOrNil(p.Reason),
+		"nearLabels", sliceOrNil(p.NearLabels),
+		"preferAisle", boolOrNil(p.PreferAisle),
 	)
 	return s.client.post(ctx, s.path(eventKey, "/best-available"), body, p.IdempotencyKey)
 }
@@ -123,6 +129,8 @@ func (s *InventoryService) BookBestAvailable(
 		"channelIds", sliceOrNil(p.ChannelIDs),
 		"ignoreChannelRestrictions", boolOrNil(p.IgnoreChannelRestrictions),
 		"reason", stringOrNil(p.Reason),
+		"nearLabels", sliceOrNil(p.NearLabels),
+		"preferAisle", boolOrNil(p.PreferAisle),
 	)
 	return s.client.post(ctx, s.path(eventKey, "/best-available-book"), body, p.IdempotencyKey)
 }
@@ -186,6 +194,9 @@ type BookParams struct {
 	IgnoreChannelRestrictions bool
 	// Reason is written to the audit trail for channel use or an override.
 	Reason string
+	// BlockRef books seats set aside with BlockBestAvailable. Send it with Labels
+	// and without HoldID.
+	BlockRef string
 }
 
 // Book confirms a sale.
@@ -201,6 +212,7 @@ func (s *InventoryService) Book(ctx context.Context, eventKey string, p BookPara
 		"channelIds", sliceOrNil(p.ChannelIDs),
 		"ignoreChannelRestrictions", boolOrNil(p.IgnoreChannelRestrictions),
 		"reason", stringOrNil(p.Reason),
+		"blockRef", stringOrNil(p.BlockRef),
 	)
 	return s.client.post(ctx, s.path(eventKey, "/book"), body, p.IdempotencyKey)
 }
@@ -233,6 +245,14 @@ func (s *InventoryService) Unbook(
 func (s *InventoryService) Block(
 	ctx context.Context, eventKey string, labels []string, releaseAt ...int64,
 ) (map[string]any, error) {
+	return s.BlockWithReason(ctx, eventKey, labels, "", releaseAt...)
+}
+
+// BlockWithReason is Block with a reason, kept in the event's log, up to 280
+// characters.
+func (s *InventoryService) BlockWithReason(
+	ctx context.Context, eventKey string, labels []string, reason string, releaseAt ...int64,
+) (map[string]any, error) {
 	if len(releaseAt) > 1 {
 		return nil, errors.New("seatlayer: Block accepts at most one releaseAt value")
 	}
@@ -241,7 +261,7 @@ func (s *InventoryService) Block(
 		release = releaseAt[0]
 	}
 	return s.client.post(ctx, s.path(eventKey, "/block"),
-		params("labels", labels, "releaseAt", release), "")
+		params("labels", labels, "releaseAt", release, "reason", stringOrNil(reason)), "")
 }
 
 // Unblock returns blocked objects to sale.
@@ -319,6 +339,11 @@ type BookingListParams struct {
 	State  string
 	Limit  int
 	Cursor string
+	// Channel is a sales channel's id, or "public" for seats sold with no channel.
+	Channel string
+	// From and To bound the booking time, in epoch milliseconds.
+	From int64
+	To   int64
 }
 
 // ListBookings returns one page of booking lifecycle records, newest first.
@@ -338,6 +363,9 @@ func (s *InventoryService) ListBookings(
 	if p.Cursor != "" {
 		query.Set("cursor", p.Cursor)
 	}
+	setIfNotEmpty(query, "channel", p.Channel)
+	setInt64IfNotZero(query, "from", p.From)
+	setInt64IfNotZero(query, "to", p.To)
 	return s.client.get(ctx, s.path(eventKey, "/bookings"), query)
 }
 

@@ -58,9 +58,25 @@ type ChannelUpdateParams struct {
 	AccessIntent          string
 	AcknowledgeLiveAccess *bool
 	Reason                string
+	// PriceOverrides replaces the channel's own prices, up to 500. Nil leaves
+	// them; an empty slice removes them all. It needs ExpectedPricingVersion.
+	PriceOverrides []ChannelPriceOverride
+	// ExpectedPricingVersion is the "pricingVersion" you last read.
+	ExpectedPricingVersion *int
+	// SalesEndAt closes the channel at this time in epoch milliseconds;
+	// FieldNull removes it.
+	SalesEndAt NullableField[int64]
 }
 
-// UpdateChannel updates a private allocation channel.
+// ChannelPriceOverride is a sales channel's own price for one ticket type. A nil
+// TierID is a category without tiers.
+type ChannelPriceOverride struct {
+	CategoryKey string  `json:"categoryKey"`
+	TierID      *string `json:"tierId"`
+	Price       float64 `json:"price"`
+}
+
+// UpdateChannel changes a channel's name, access, prices or closing time.
 func (s *ChannelsService) UpdateChannel(
 	ctx context.Context, eventKey, channelID string, p ChannelUpdateParams,
 ) (map[string]any, error) {
@@ -69,7 +85,12 @@ func (s *ChannelsService) UpdateChannel(
 		"accessIntent", stringOrNil(p.AccessIntent),
 		"acknowledgeLiveAccess", pointerOrNil(p.AcknowledgeLiveAccess),
 		"reason", stringOrNil(p.Reason),
+		"expectedPricingVersion", pointerOrNil(p.ExpectedPricingVersion),
 	)
+	if p.PriceOverrides != nil {
+		body["priceOverrides"] = p.PriceOverrides
+	}
+	nullableFields(body, fieldRequestValue("salesEndAt", p.SalesEndAt))
 	return s.client.patch(ctx, s.path(eventKey, "/"+escape(channelID)), body)
 }
 

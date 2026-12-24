@@ -126,7 +126,8 @@ type WebhookEventName string
 // WebhookDeliveryStatus filters webhook delivery attempts.
 type WebhookDeliveryStatus string
 
-// The 58 public webhook event names, in the order the API lists them.
+// The public webhook event names, in the order the API lists them. The API decides
+// which names exist, so one newer than this package works too.
 const (
 	WebhookEventSeatBooked                      WebhookEventName = "seat.booked"
 	WebhookEventSeatReleased                    WebhookEventName = "seat.released"
@@ -141,6 +142,7 @@ const (
 	WebhookEventObjectResaleSold                WebhookEventName = "object.resale.sold"
 	WebhookEventCustomerCreated                 WebhookEventName = "customer.created"
 	WebhookEventCustomerEmailChanged            WebhookEventName = "customer.email_changed"
+	WebhookEventCustomerEmailNewsRemoved        WebhookEventName = "customer.email_news_removed"
 	WebhookEventOrderPaid                       WebhookEventName = "order.paid"
 	WebhookEventOrderRefunded                   WebhookEventName = "order.refunded"
 	WebhookEventOrderCancelled                  WebhookEventName = "order.cancelled"
@@ -186,6 +188,12 @@ const (
 	WebhookEventSeasonOrderRefunded             WebhookEventName = "season.order.refunded"
 	WebhookEventSeriesCreated                   WebhookEventName = "series.created"
 	WebhookEventSeriesDatesAdded                WebhookEventName = "series.dates_added"
+	WebhookEventGuestAdded                      WebhookEventName = "guest.added"
+	WebhookEventGuestSeatChosen                 WebhookEventName = "guest.seat_chosen"
+	WebhookEventGuestSeatChanged                WebhookEventName = "guest.seat_changed"
+	WebhookEventGuestReleased                   WebhookEventName = "guest.released"
+	WebhookEventGuestRemoved                    WebhookEventName = "guest.removed"
+	WebhookEventTicketCheckedIn                 WebhookEventName = "ticket.checked_in"
 )
 
 const (
@@ -197,18 +205,20 @@ const (
 type ManageCapability string
 
 const (
-	CapabilityView           ManageCapability = "event:view"
-	CapabilityBlock          ManageCapability = "event:block"
-	CapabilityCancel         ManageCapability = "event:cancel"
-	CapabilityReports        ManageCapability = "event:reports"
-	CapabilityChannelsView   ManageCapability = "event:channels:view"
-	CapabilityChannelsManage ManageCapability = "event:channels:manage"
-	CapabilityOrdersRead     ManageCapability = "event:orders:read"
-	CapabilityRefund         ManageCapability = "event:refund"
-	CapabilityTicketsSend    ManageCapability = "event:tickets:send"
-	CapabilityDoorView       ManageCapability = "event:door:view"
-	CapabilityDoorCheckin    ManageCapability = "event:door:checkin"
-	CapabilityBoxOffice      ManageCapability = "event:boxoffice"
+	CapabilityView             ManageCapability = "event:view"
+	CapabilityBlock            ManageCapability = "event:block"
+	CapabilityCategoriesManage ManageCapability = "event:categories:manage"
+	CapabilityTablesManage     ManageCapability = "event:tables:manage"
+	CapabilityCancel           ManageCapability = "event:cancel"
+	CapabilityReports          ManageCapability = "event:reports"
+	CapabilityChannelsView     ManageCapability = "event:channels:view"
+	CapabilityChannelsManage   ManageCapability = "event:channels:manage"
+	CapabilityOrdersRead       ManageCapability = "event:orders:read"
+	CapabilityRefund           ManageCapability = "event:refund"
+	CapabilityTicketsSend      ManageCapability = "event:tickets:send"
+	CapabilityDoorView         ManageCapability = "event:door:view"
+	CapabilityDoorCheckin      ManageCapability = "event:door:checkin"
+	CapabilityBoxOffice        ManageCapability = "event:boxoffice"
 )
 
 // InventoryItem is the authoritative priced object returned by hold APIs.
@@ -228,6 +238,16 @@ type InventoryItem struct {
 	ChannelID    *string `json:"channelId,omitempty"`
 	AccessSource string  `json:"accessSource,omitempty"`
 	ReleaseID    *string `json:"releaseId,omitempty"`
+	// ChannelPricingVersion is the channel price list the price came from.
+	ChannelPricingVersion *int `json:"channelPricingVersion,omitempty"`
+	// Suite is the suite the object is in.
+	Suite *InventoryItemSuite `json:"suite,omitempty"`
+}
+
+// InventoryItemSuite names the suite an object is in.
+type InventoryItemSuite struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
 }
 
 // HoldInspection is the secret-key projection returned by RetrieveHold.
@@ -260,6 +280,35 @@ type WebhookSubscription struct {
 	Mode        *string            `json:"mode"`
 	Environment *string            `json:"environment"`
 	Uptime7d    *float64           `json:"uptime7d"`
+	// Status is "active", "pending" (waits for its first test), "auto_paused"
+	// (SeatLayer paused it after too many failures) or "paused".
+	Status       string             `json:"status"`
+	VerifiedAt   *int64             `json:"verifiedAt"`
+	PausedAt     *int64             `json:"pausedAt"`
+	FailingSince *int64             `json:"failingSince"`
+	FailedTries  int                `json:"failedTries"`
+	LastAnswer   *WebhookLastAnswer `json:"lastAnswer"`
+}
+
+// WebhookLastAnswer is what your address last answered, and when.
+type WebhookLastAnswer struct {
+	Status int   `json:"status"`
+	At     int64 `json:"at"`
+}
+
+// WebhookTestEnvelope is the answer of SendTest.
+type WebhookTestEnvelope struct {
+	Sub  WebhookSubscription `json:"sub"`
+	Test WebhookTestResult   `json:"test"`
+}
+
+// WebhookTestResult is what your address answered to a test delivery.
+type WebhookTestResult struct {
+	Status       int     `json:"status"`
+	OK           bool    `json:"ok"`
+	Event        string  `json:"event"`
+	ResponseBody *string `json:"responseBody"`
+	ErrorMessage string  `json:"errorMessage"`
 }
 
 type WebhookList struct {

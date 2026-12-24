@@ -1204,11 +1204,11 @@ func TestWebhookEnvelopesAndDeliveryFilters(t *testing.T) {
 	}
 }
 
-func TestWebhookEnumsRejectUnknownValuesBeforeTransport(t *testing.T) {
+func TestWebhooksRejectBadValuesBeforeTransport(t *testing.T) {
 	client, calls := newTestClient(t, nil)
 	_, err := client.Webhooks.Create(context.Background(), "https://hooks.example",
-		[]WebhookEventName{"booking.created"})
-	if err == nil || !strings.Contains(err.Error(), "supported webhook event names") {
+		[]WebhookEventName{})
+	if err == nil || !strings.Contains(err.Error(), "at least one webhook event") {
 		t.Fatalf("want event-name error, got %v", err)
 	}
 	_, err = client.Webhooks.ListDeliveries(context.Background(), "wh_1",

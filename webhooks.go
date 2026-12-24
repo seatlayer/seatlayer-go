@@ -24,7 +24,7 @@ func (s *WebhooksService) List(ctx context.Context) (WebhookList, error) {
 func (s *WebhooksService) Create(
 	ctx context.Context, targetURL string, events []WebhookEventName,
 ) (WebhookCreateEnvelope, error) {
-	if err := validateWebhookEvents(events); err != nil {
+	if err := requireWebhookEvents(events); err != nil {
 		return WebhookCreateEnvelope{}, err
 	}
 	response, err := s.client.post(ctx, "/v1/webhooks",
@@ -47,7 +47,7 @@ func (s *WebhooksService) Update(
 	ctx context.Context, webhookID string, p WebhookUpdateParams,
 ) (WebhookEnvelope, error) {
 	if p.Events != nil {
-		if err := validateWebhookEvents(p.Events); err != nil {
+		if err := requireWebhookEvents(p.Events); err != nil {
 			return WebhookEnvelope{}, err
 		}
 	}
@@ -66,6 +66,20 @@ func (s *WebhooksService) Update(
 func (s *WebhooksService) Delete(ctx context.Context, webhookID string) error {
 	_, err := s.client.delete(ctx, "/v1/webhooks/"+escape(webhookID))
 	return err
+}
+
+// SendTest sends a test delivery and reads what your address answered. A webhook
+// that waits for its first test, or that SeatLayer paused after too many
+// failures, turns on when the test works. It is single-attempt.
+//
+// This is verifyWebhook in the API reference. VerifyWebhook is the function that
+// checks a delivery's signature.
+func (s *WebhooksService) SendTest(ctx context.Context, webhookID string) (WebhookTestEnvelope, error) {
+	response, err := s.client.post(ctx, "/v1/webhooks/"+escape(webhookID)+"/verify", nil, "")
+	if err != nil {
+		return WebhookTestEnvelope{}, err
+	}
+	return decodeResponse[WebhookTestEnvelope](response)
 }
 
 // RotateSecret replaces a webhook's signing secret. The new secret is returned
@@ -131,76 +145,9 @@ func webhookEventsOrNil(events []WebhookEventName) any {
 	return events
 }
 
-// supportedWebhookEvents is every public event name webhook create and update accept.
-var supportedWebhookEvents = map[WebhookEventName]struct{}{
-	WebhookEventSeatBooked:                      {},
-	WebhookEventSeatReleased:                    {},
-	WebhookEventSeatBlocked:                     {},
-	WebhookEventHoldExpired:                     {},
-	WebhookEventHoldCreated:                     {},
-	WebhookEventHoldExtended:                    {},
-	WebhookEventEventCreated:                    {},
-	WebhookEventEventSoldOut:                    {},
-	WebhookEventObjectResaleListed:              {},
-	WebhookEventObjectResaleUnlisted:            {},
-	WebhookEventObjectResaleSold:                {},
-	WebhookEventCustomerCreated:                 {},
-	WebhookEventCustomerEmailChanged:            {},
-	WebhookEventOrderPaid:                       {},
-	WebhookEventOrderRefunded:                   {},
-	WebhookEventOrderCancelled:                  {},
-	WebhookEventSeasonTicketTransferSent:        {},
-	WebhookEventSeasonTicketTransferred:         {},
-	WebhookEventSeasonTicketTransferCancelled:   {},
-	WebhookEventSeasonTicketIssued:              {},
-	WebhookEventSeasonTicketVoided:              {},
-	WebhookEventSeasonStructureActivated:        {},
-	WebhookEventSeasonStructureClosed:           {},
-	WebhookEventSeasonStructureArchived:         {},
-	WebhookEventSeasonPlanPublished:             {},
-	WebhookEventSeasonPlanSuperseded:            {},
-	WebhookEventSeasonSalesOpened:               {},
-	WebhookEventSeasonSalesPaused:               {},
-	WebhookEventSeasonSalesEnded:                {},
-	WebhookEventSeasonHoldCommitted:             {},
-	WebhookEventSeasonHoldReleased:              {},
-	WebhookEventSeasonHoldExpired:               {},
-	WebhookEventSeasonBookingConfirmed:          {},
-	WebhookEventSeasonBookingCancelled:          {},
-	WebhookEventSeasonBookingEmergencyRequested: {},
-	WebhookEventSeasonOccurrenceReturned:        {},
-	WebhookEventSeasonOccurrenceReclaimed:       {},
-	WebhookEventSeasonRenewalOffered:            {},
-	WebhookEventSeasonRenewalIntentReceived:     {},
-	WebhookEventSeasonRenewalRenewed:            {},
-	WebhookEventSeasonRenewalDeclined:           {},
-	WebhookEventSeasonRenewalLapsed:             {},
-	WebhookEventSeasonRenewalReleased:           {},
-	WebhookEventSeasonOperationPartialTerminal:  {},
-	WebhookEventSeasonAmendmentApplied:          {},
-	WebhookEventSeasonPerformanceAdded:          {},
-	WebhookEventSeasonPerformanceRemoved:        {},
-	WebhookEventSeasonPerformancePast:           {},
-	WebhookEventSeasonPerformancePostponed:      {},
-	WebhookEventSeasonPerformanceCancelled:      {},
-	WebhookEventSeasonPerformanceRescheduled:    {},
-	WebhookEventSeasonBulkActionCompleted:       {},
-	WebhookEventSeasonBlockReady:                {},
-	WebhookEventSeasonBlockReleased:             {},
-	WebhookEventSeasonOrderPaid:                 {},
-	WebhookEventSeasonOrderRefunded:             {},
-	WebhookEventSeriesCreated:                   {},
-	WebhookEventSeriesDatesAdded:                {},
-}
-
-func validateWebhookEvents(events []WebhookEventName) error {
+func requireWebhookEvents(events []WebhookEventName) error {
 	if len(events) == 0 {
-		return errors.New("seatlayer: events must contain supported webhook event names")
-	}
-	for _, event := range events {
-		if _, ok := supportedWebhookEvents[event]; !ok {
-			return errors.New("seatlayer: events must contain supported webhook event names")
-		}
+		return errors.New("seatlayer: events must name at least one webhook event")
 	}
 	return nil
 }

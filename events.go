@@ -108,7 +108,22 @@ type EventCreateParams struct {
 	// Region places live inventory near the venue. Empty defaults to Western Europe.
 	Region EventHostingRegion
 	// Mode is normally inferred from the secret key; when supplied it must match.
-	Mode           string
+	Mode string
+	// SalesCloseAt stops online sales, and AutoEndAt ends the event, at this
+	// time in epoch milliseconds.
+	SalesCloseAt int64
+	AutoEndAt    int64
+	// WhoCanBook is "anyone", "guests" or "both" (guests first, then everyone).
+	// The last two are for guest lists, and need BuyerCheckout "seatlayer" or
+	// BookingMode "free"; else 422 who_can_book_needs_seatlayer_checkout.
+	WhoCanBook string
+	// BookingMode is "paid" or "free". "free" makes bookings nobody pays for, on
+	// an event that starts in setup, with sales closed.
+	BookingMode string
+	// BuyerCheckout is "seatlayer" or "integrator". "seatlayer" lets SeatLayer
+	// checkout take the payment, on an event that starts in setup. Without it
+	// your server books the seats, and the event is live at once.
+	BuyerCheckout  string
 	IdempotencyKey string
 	// Nullable overrides convenience scalar fields when explicit JSON null is
 	// semantically different from omission.
@@ -132,6 +147,11 @@ func (s *EventsService) Create(ctx context.Context, p EventCreateParams) (map[st
 		"posterAssetId", stringOrNil(p.PosterAssetID),
 		"mode", stringOrNil(p.Mode),
 		"region", stringOrNil(string(p.Region)),
+		"salesCloseAt", int64OrNil(p.SalesCloseAt),
+		"autoEndAt", int64OrNil(p.AutoEndAt),
+		"whoCanBook", stringOrNil(p.WhoCanBook),
+		"bookingMode", stringOrNil(p.BookingMode),
+		"buyerCheckout", stringOrNil(p.BuyerCheckout),
 	)
 	p.Nullable.apply(body)
 	return s.client.postHeaderReplay(ctx, "/v1/events", body, p.IdempotencyKey)
@@ -170,7 +190,17 @@ func (s *EventsService) UpdateConfigurationBinding(
 	return decodeResponse[EventConfigurationBinding](response)
 }
 
-// Update changes event metadata.
+// Update changes an event. Give the API's own field names; only these change,
+// and nil clears one that can be empty.
+//
+// The names are name, description, startsAt, endsAt, doorsAt, timezone, venue,
+// currency, locale and externalRef; the sale times salesOpenAt, salesCloseAt
+// and autoEndAt; sectionStates; the limits maxTicketsPerOrder,
+// maxTicketsPerBuyer and membersOnly; and for guest lists whoCanBook,
+// seatChoice, guestLinks, parties, teamSeats, guestDates and guestInstructions.
+// expectedEventRevision refuses the change with 409 event_revision_conflict
+// when someone else changed the event first. notifyBuyers true emails ticket
+// holders about a new time or venue.
 func (s *EventsService) Update(ctx context.Context, eventKey string, fields map[string]any) (map[string]any, error) {
 	return s.client.patch(ctx, "/v1/events/"+escape(eventKey), fields)
 }

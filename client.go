@@ -191,6 +191,11 @@ func (c *Client) Ready(ctx context.Context) (map[string]any, error) {
 	return c.Do(ctx, http.MethodGet, "/health/ready", nil, nil, "")
 }
 
+// ReadyDeep is Ready with a deeper check of the services behind the API.
+func (c *Client) ReadyDeep(ctx context.Context) (map[string]any, error) {
+	return c.Do(ctx, http.MethodGet, "/health/ready", url.Values{"deep": {"1"}}, nil, "")
+}
+
 // Me checks the secret key and reads the organization, mode and scopes it
 // belongs to.
 func (c *Client) Me(ctx context.Context) (map[string]any, error) {

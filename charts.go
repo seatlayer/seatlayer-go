@@ -110,7 +110,7 @@ func (s *ChartsService) Update(
 ) (map[string]any, error) {
 	body := params(
 		"name", stringOrNil(p.Name),
-		"issues", p.Issues,
+		"issues", pointerOrNil(p.Issues),
 	)
 	if p.Doc != nil {
 		body["doc"] = p.Doc
@@ -176,6 +176,34 @@ func (s *ChartsService) Unarchive(ctx context.Context, chartID string) (map[stri
 // Publish publishes the draft. Events can only be created from a published chart.
 func (s *ChartsService) Publish(ctx context.Context, chartID string) (map[string]any, error) {
 	return s.client.post(ctx, "/v1/charts/"+escape(chartID)+"/publish", nil, "")
+}
+
+// PanoramaManifestJobCreateParams adds seat-view panoramas to a chart draft
+// from a manifest.
+type PanoramaManifestJobCreateParams struct {
+	// The manifest itself, up to 2 MiB.
+	Text string
+	// "csv" or "json".
+	Format string
+	// "updatedAt" of the chart draft the manifest was made for.
+	ExpectedUpdatedAt int64
+}
+
+// CreatePanoramaManifestJob starts a job that adds seat-view panoramas to a
+// chart draft from a CSV or JSON manifest. Sending the same manifest again for
+// the same draft answers the job that is already there. It is single-attempt.
+func (s *ChartsService) CreatePanoramaManifestJob(
+	ctx context.Context, chartID string, p PanoramaManifestJobCreateParams,
+) (map[string]any, error) {
+	return s.client.post(ctx, "/v1/charts/"+escape(chartID)+"/panorama-manifests",
+		params("text", p.Text, "format", p.Format, "expectedUpdatedAt", p.ExpectedUpdatedAt), "")
+}
+
+// RetrievePanoramaManifestJob reads a panorama manifest job's state and rows.
+func (s *ChartsService) RetrievePanoramaManifestJob(
+	ctx context.Context, chartID, jobID string,
+) (map[string]any, error) {
+	return s.client.get(ctx, "/v1/charts/"+escape(chartID)+"/panorama-manifests/"+escape(jobID), nil)
 }
 
 func setIfNotEmpty(values url.Values, key, value string) {

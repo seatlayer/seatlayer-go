@@ -37,12 +37,15 @@ func (p *SeasonListParams) query() url.Values {
 type SeasonSelectionParams struct {
 	EventKeys                  []string
 	SourcePerformanceGroupKeys []string
+	// WorkspaceID is the workspace Validate checks in. Empty is the dates' own.
+	WorkspaceID string
 }
 
 func (p SeasonSelectionParams) body() map[string]any {
 	return params(
 		"eventKeys", seasonSliceOrNil(p.EventKeys),
 		"sourcePerformanceGroupKeys", seasonSliceOrNil(p.SourcePerformanceGroupKeys),
+		"workspaceId", stringOrNil(p.WorkspaceID),
 	)
 }
 
@@ -70,7 +73,9 @@ type SeasonCreateParams struct {
 	// InventoryMode SeasonInventoryModeBlock turns season seats on for this
 	// Season. Empty leaves it out: "per_hold", the default. Anything else
 	// answers 422 invalid_inventory_mode.
-	InventoryMode  SeasonInventoryMode
+	InventoryMode SeasonInventoryMode
+	// WorkspaceID is where the Season is made. Empty is its dates' own workspace.
+	WorkspaceID    string
 	IdempotencyKey string
 }
 
@@ -97,6 +102,9 @@ type SeasonUpdateParams struct {
 	// date's own sales through its readiness checks; turned off, they stop. The
 	// answer's singleTicketDates says which. Nil leaves it unchanged.
 	SingleTickets *bool
+	// SingleTicketsAt turns SingleTickets on by itself at this time: ISO 8601 with
+	// an offset. FieldNull cancels it.
+	SingleTicketsAt NullableField[string]
 	// InventoryMode SeasonInventoryModeBlock turns season seats on for this
 	// Season; SeasonInventoryModePerHold turns them off again, refused with
 	// 409 season_block_exists once seats are set aside. It does not change the
@@ -127,6 +135,14 @@ type SeasonBuyerAccessSessionParams struct {
 	ExpiresInSeconds int
 	MaxQuantity      NullableField[int]
 	BuyerRef         NullableField[string]
+	// PlanActivationID picks the package when more than one is published.
+	PlanActivationID string
+	// Purpose is "sale" (the default), or "rehearsal" to try the sale before it
+	// opens.
+	Purpose string
+	// BuyerEmail and BuyerName prefill SeatLayer checkout.
+	BuyerEmail NullableField[string]
+	BuyerName  NullableField[string]
 }
 
 type SeasonCancelBookingParams struct {
@@ -174,8 +190,15 @@ type SeasonAmendmentParams struct {
 	// refund is the order refund. Empty leaves it out.
 	Refund string
 	// Reason is kept on the refund job. Empty leaves it out.
-	Reason         string
-	IdempotencyKey string
+	Reason string
+	// PlanActivationID names the package when more than one is published.
+	PlanActivationID string
+	EventKeys        []string
+	// NotifyCustomers emails everyone with a ticket for the date about a
+	// "cancel", a "postpone" or a new time. Off by default, except for the new
+	// time of a date whose "postpone" was emailed; false turns that off too.
+	NotifyCustomers *bool
+	IdempotencyKey  string
 }
 
 type SeasonSupportLookupParams struct {
@@ -248,6 +271,7 @@ func (s *SeasonsService) Create(ctx context.Context, p SeasonCreateParams) (map[
 func (p SeasonCreateParams) SeasonSelectionParams() SeasonSelectionParams {
 	return SeasonSelectionParams{
 		EventKeys: p.EventKeys, SourcePerformanceGroupKeys: p.SourcePerformanceGroupKeys,
+		WorkspaceID: p.WorkspaceID,
 	}
 }
 
@@ -276,6 +300,7 @@ func (s *SeasonsService) Update(
 	if value, present := p.ReturnCutoffHours.requestValue(); present {
 		body["returnCutoffHours"] = value
 	}
+	nullableFields(body, fieldRequestValue("singleTicketsAt", p.SingleTicketsAt))
 	return s.client.mutationHeaderReplay(
 		ctx, http.MethodPatch, seasonPath(seasonKey, ""), body, p.IdempotencyKey)
 }
@@ -386,13 +411,15 @@ func (s *SeasonsService) CreateBuyerAccessSession(
 		"allowedOrigin", p.AllowedOrigin,
 		"includePublic", p.IncludePublic,
 		"expiresInSeconds", intOrNil(p.ExpiresInSeconds),
+		"planActivationId", stringOrNil(p.PlanActivationID),
+		"purpose", stringOrNil(p.Purpose),
 	)
-	if value, present := p.MaxQuantity.requestValue(); present {
-		body["maxQuantity"] = value
-	}
-	if value, present := p.BuyerRef.requestValue(); present {
-		body["buyerRef"] = value
-	}
+	nullableFields(body,
+		fieldRequestValue("maxQuantity", p.MaxQuantity),
+		fieldRequestValue("buyerRef", p.BuyerRef),
+		fieldRequestValue("buyerEmail", p.BuyerEmail),
+		fieldRequestValue("buyerName", p.BuyerName),
+	)
 	return s.client.post(ctx, seasonPath(seasonKey, "/buyer-access-sessions"), body, "")
 }
 
@@ -458,7 +485,7 @@ func (s *SeasonsService) CreateHolderImport(
 ) (map[string]any, error) {
 	body := params(
 		"successorPlanActivationId", p.SuccessorPlanActivationID,
-		"dryRun", p.DryRun,
+		"dryRun", pointerOrNil(p.DryRun),
 		"rows", p.Rows,
 	)
 	return s.client.postHeaderReplay(ctx, seasonPath(seasonKey, "/imports"), body, p.IdempotencyKey)
@@ -555,8 +582,19 @@ func (s *SeasonsService) ReleaseRenewalOffer(
 		map[string]any{}, "")
 }
 
-func (s *SeasonsService) ListOccurrences(ctx context.Context, seasonKey string) (map[string]any, error) {
-	return s.client.get(ctx, seasonPath(seasonKey, "/occurrences"), nil)
+// ListOccurrences lists a package's dates. Name its planActivationID when the
+// Season has more than one published package.
+func (s *SeasonsService) ListOccurrences(
+	ctx context.Context, seasonKey string, planActivationID ...string,
+) (map[string]any, error) {
+	if len(planActivationID) > 1 {
+		return nil, errors.New("seatlayer: ListOccurrences accepts at most one planActivationID")
+	}
+	query := url.Values{}
+	if len(planActivationID) == 1 {
+		setIfNotEmpty(query, "planActivationId", planActivationID[0])
+	}
+	return s.client.get(ctx, seasonPath(seasonKey, "/occurrences"), query)
 }
 
 // CreateAmendment postpones, reschedules, replaces or cancels one date. A
@@ -579,6 +617,9 @@ func (s *SeasonsService) CreateAmendment(
 			"name", stringOrNil(p.Name),
 			"refund", stringOrNil(p.Refund),
 			"reason", stringOrNil(p.Reason),
+			"planActivationId", stringOrNil(p.PlanActivationID),
+			"eventKeys", seasonSliceOrNil(p.EventKeys),
+			"notifyCustomers", pointerOrNil(p.NotifyCustomers),
 		), p.IdempotencyKey)
 }
 
@@ -611,8 +652,29 @@ func (s *SeasonsService) RetrieveSupportLookup(
 	return s.client.get(ctx, seasonPath(seasonKey, "/support-lookups"), query)
 }
 
-func (s *SeasonsService) ListOutbox(ctx context.Context, seasonKey string) (map[string]any, error) {
-	return s.client.get(ctx, seasonPath(seasonKey, "/outbox"), nil)
+// SeasonOutboxListParams filters and pages a Season's events.
+type SeasonOutboxListParams struct {
+	// State "undelivered" lists every event not delivered yet, 50 a page. Empty
+	// lists the newest 100 of any kind.
+	State string
+	// Cursor is the "nextCursor" of the page before, with State "undelivered".
+	Cursor string
+}
+
+// ListOutbox lists a Season's events, newest first. The optional params value
+// preserves the original no-argument call shape.
+func (s *SeasonsService) ListOutbox(
+	ctx context.Context, seasonKey string, options ...SeasonOutboxListParams,
+) (map[string]any, error) {
+	if len(options) > 1 {
+		return nil, errors.New("seatlayer: ListOutbox accepts at most one params value")
+	}
+	query := url.Values{}
+	if len(options) == 1 {
+		setIfNotEmpty(query, "state", options[0].State)
+		setIfNotEmpty(query, "cursor", options[0].Cursor)
+	}
+	return s.client.get(ctx, seasonPath(seasonKey, "/outbox"), query)
 }
 
 func (s *SeasonsService) ReplayOutbox(
@@ -636,7 +698,10 @@ type SeasonHolderImportFromSeasonParams struct {
 	SourceSeasonID            string
 	SuccessorPlanActivationID string
 	// DryRun checks the import without committing it. Nil leaves it out.
-	DryRun         *bool
+	DryRun *bool
+	// PackageMap says which new package each old one renews into, by plan
+	// activation id, when the Season sells more than one.
+	PackageMap     map[string]string
 	IdempotencyKey string
 }
 
@@ -658,7 +723,10 @@ type SeasonPerformancesCreateParams struct {
 	// Region places live inventory near the venue. Empty leaves it out.
 	Region           EventHostingRegion
 	AttachToPlanKeys []string
-	IdempotencyKey   string
+	// NotifyCustomers, with AttachToPlanKeys on a published Season, emails each
+	// holder who gets a ticket for the new dates.
+	NotifyCustomers *bool
+	IdempotencyKey  string
 }
 
 // SeasonPerformancesAttachParams attaches existing events to a draft Season.
@@ -865,6 +933,7 @@ func (s *SeasonsService) CreateHolderImportFromSeason(
 			"sourceSeasonId", p.SourceSeasonID,
 			"successorPlanActivationId", p.SuccessorPlanActivationID,
 			"dryRun", pointerOrNil(p.DryRun),
+			"packageMap", valuesOrNil(p.PackageMap),
 		), p.IdempotencyKey)
 }
 
@@ -887,6 +956,7 @@ func (s *SeasonsService) CreatePerformances(
 		"dates", seasonSliceOrNil(p.Dates),
 		"region", stringOrNil(string(p.Region)),
 		"attachToPlanKeys", seasonSliceOrNil(p.AttachToPlanKeys),
+		"notifyCustomers", pointerOrNil(p.NotifyCustomers),
 	)
 	nullableFields(body,
 		fieldRequestValue("venue", p.Venue),
@@ -981,24 +1051,56 @@ func (s *SeasonsService) ListPrices(ctx context.Context, seasonKey string) (map[
 	return s.client.get(ctx, seasonPath(seasonKey, "/prices"), nil)
 }
 
+// SeasonPlanPerformanceOptions changes how a date joins or leaves a published
+// package.
+type SeasonPlanPerformanceOptions struct {
+	// NotifyCustomers emails each holder who gets a ticket for the date, or whose
+	// ticket for it stops working. Nil leaves it out: off, the default.
+	NotifyCustomers *bool
+}
+
 // AttachPlanPerformance adds a performance to a published package and extends
-// its allocations.
+// its allocations. The optional value preserves the original call shape.
 func (s *SeasonsService) AttachPlanPerformance(
 	ctx context.Context, seasonKey, planKey, eventKey, idempotencyKey string,
+	options ...SeasonPlanPerformanceOptions,
 ) (map[string]any, error) {
+	notify, err := notifyCustomers("AttachPlanPerformance", options)
+	if err != nil {
+		return nil, err
+	}
 	return s.client.postHeaderReplay(ctx,
 		seasonPath(seasonKey, "/plans/"+escape(planKey)+"/performances"),
-		params("eventKey", eventKey), idempotencyKey)
+		params("eventKey", eventKey, "notifyCustomers", pointerOrNil(notify)), idempotencyKey)
 }
 
 // DeletePlanPerformance removes a performance from a published package and
-// releases its allocations.
+// releases its allocations. The optional value preserves the original call shape.
 func (s *SeasonsService) DeletePlanPerformance(
 	ctx context.Context, seasonKey, planKey, eventKey, idempotencyKey string,
+	options ...SeasonPlanPerformanceOptions,
 ) (map[string]any, error) {
-	return s.client.mutationHeaderReplay(ctx, http.MethodDelete,
+	notify, err := notifyCustomers("DeletePlanPerformance", options)
+	if err != nil {
+		return nil, err
+	}
+	query := url.Values{}
+	if notify != nil {
+		query.Set("notifyCustomers", strconv.FormatBool(*notify))
+	}
+	return s.client.do(ctx, http.MethodDelete,
 		seasonPath(seasonKey, "/plans/"+escape(planKey)+"/performances/"+escape(eventKey)),
-		nil, idempotencyKey)
+		query, nil, idempotencyKey, true)
+}
+
+func notifyCustomers(method string, options []SeasonPlanPerformanceOptions) (*bool, error) {
+	if len(options) > 1 {
+		return nil, errors.New("seatlayer: " + method + " accepts at most one options value")
+	}
+	if len(options) == 0 {
+		return nil, nil
+	}
+	return options[0].NotifyCustomers, nil
 }
 
 // MarkPerformancePast marks a performance past so it stops blocking new Season sales.

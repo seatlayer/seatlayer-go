@@ -46,10 +46,24 @@ type EventDiscountCodeCreateParams struct {
 	MaxUses  int
 	// Active is sent only when set, so an explicit false is possible.
 	Active *bool
+	// TicketTypes limits the code to some ticket types. Empty is all of them.
+	TicketTypes []EventDiscountCodeTicketType
+	// MinTickets is how many tickets the order needs for the code, 1 to 100.
+	MinTickets int
+	// OncePerCustomer lets each buyer use the code once.
+	OncePerCustomer *bool
+}
+
+// EventDiscountCodeTicketType is a ticket type a discount code works for. An
+// empty TierID is every tier of the category.
+type EventDiscountCodeTicketType struct {
+	CategoryKey string `json:"categoryKey"`
+	TierID      string `json:"tierId,omitempty"`
 }
 
 // EventDiscountCodeUpdateParams changes or pauses a discount code. Zero values
-// are left out; use FieldNull to clear StartsAt, EndsAt or MaxUses.
+// are left out; use FieldNull to clear StartsAt, EndsAt, MaxUses, TicketTypes or
+// MinTickets.
 type EventDiscountCodeUpdateParams struct {
 	Code string
 	// Kind is "percent" or "amount".
@@ -64,6 +78,33 @@ type EventDiscountCodeUpdateParams struct {
 	Active *bool
 	// State is "active" or "paused".
 	State string
+	// TicketTypes limits the code to some ticket types; FieldNull is all of them.
+	TicketTypes NullableField[[]EventDiscountCodeTicketType]
+	// MinTickets is how many tickets the order needs for the code, 1 to 100.
+	MinTickets NullableField[int]
+	// OncePerCustomer lets each buyer use the code once.
+	OncePerCustomer *bool
+}
+
+// EventBookingFeeRule makes an event's booking fee depend on the price or the
+// ticket type. Every part is optional.
+type EventBookingFeeRule struct {
+	// PercentBp is the percent of the ticket's price, in basis points: 500 is 5%.
+	PercentBp *int `json:"percentBp,omitempty"`
+	// LowestMinor and HighestMinor bound the fee for one ticket.
+	LowestMinor  *int64 `json:"lowestMinor,omitempty"`
+	HighestMinor *int64 `json:"highestMinor,omitempty"`
+	// Types gives single ticket types their own fee, up to 500.
+	Types []EventBookingFeeType `json:"types,omitempty"`
+}
+
+// EventBookingFeeType is one ticket type's own fee. An empty TierID is every
+// tier of the category; a part left out is the category's, else the event's.
+type EventBookingFeeType struct {
+	CategoryKey string `json:"categoryKey"`
+	TierID      string `json:"tierId,omitempty"`
+	FixedMinor  *int64 `json:"fixedMinor,omitempty"`
+	PercentBp   *int   `json:"percentBp,omitempty"`
 }
 
 // RetrieveBuyerCheckout reads who takes payment for an event, and what blocks
@@ -145,7 +186,8 @@ func (s *EventsService) RetrieveBookingFee(ctx context.Context, eventKey string)
 }
 
 // ReplaceBookingFee sets or clears an event's booking fee, in minor units. Omit
-// bookingFeeMinor to send JSON null and clear the fee. It has no replay
+// bookingFeeMinor to send JSON null and clear the fee. A saved rule stays while
+// the number does not change; see ReplaceBookingFeeRule. It has no replay
 // contract, so it is single-attempt.
 func (s *EventsService) ReplaceBookingFee(
 	ctx context.Context, eventKey string, bookingFeeMinor ...int64,
@@ -159,6 +201,19 @@ func (s *EventsService) ReplaceBookingFee(
 	}
 	return s.client.put(ctx, "/v1/events/"+escape(eventKey)+"/booking-fee",
 		map[string]any{"bookingFeeMinor": value})
+}
+
+// ReplaceBookingFeeRule sets a booking fee that depends on the price or the
+// ticket type. bookingFeeMinor is the fixed part of it, in minor units. A nil
+// rule goes back to that fixed amount alone. It has no replay contract, so it is
+// single-attempt.
+func (s *EventsService) ReplaceBookingFeeRule(
+	ctx context.Context, eventKey string, bookingFeeMinor int64, rule *EventBookingFeeRule,
+) (map[string]any, error) {
+	return s.client.put(ctx, "/v1/events/"+escape(eventKey)+"/booking-fee", map[string]any{
+		"bookingFeeMinor": bookingFeeMinor,
+		"bookingFeeRule":  rule,
+	})
 }
 
 // ListDiscountCodes lists an event's discount codes.
@@ -180,6 +235,9 @@ func (s *EventsService) CreateDiscountCode(
 		"endsAt", int64OrNil(p.EndsAt),
 		"maxUses", intOrNil(p.MaxUses),
 		"active", pointerOrNil(p.Active),
+		"ticketTypes", seasonSliceOrNil(p.TicketTypes),
+		"minTickets", intOrNil(p.MinTickets),
+		"oncePerCustomer", pointerOrNil(p.OncePerCustomer),
 	), "")
 }
 
@@ -195,10 +253,13 @@ func (s *EventsService) UpdateDiscountCode(
 		"amountMinor", int64OrNil(p.AmountMinor),
 		"active", pointerOrNil(p.Active),
 		"state", stringOrNil(p.State),
+		"oncePerCustomer", pointerOrNil(p.OncePerCustomer),
 	),
 		fieldRequestValue("startsAt", p.StartsAt),
 		fieldRequestValue("endsAt", p.EndsAt),
 		fieldRequestValue("maxUses", p.MaxUses),
+		fieldRequestValue("ticketTypes", p.TicketTypes),
+		fieldRequestValue("minTickets", p.MinTickets),
 	)
 	return s.client.patch(ctx, "/v1/events/"+escape(eventKey)+"/discount-codes/"+escape(codeID), body)
 }

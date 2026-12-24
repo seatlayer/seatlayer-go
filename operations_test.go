@@ -476,7 +476,12 @@ func TestSeason2aOperationsCoverTheSpec(t *testing.T) {
 }
 
 func TestSeason2aOperationsSendExactRequests(t *testing.T) {
-	for _, tc := range newOperationCases() {
+	assertExactRequests(t, newOperationCases())
+}
+
+func assertExactRequests(t *testing.T, cases []operationCase) {
+	t.Helper()
+	for _, tc := range cases {
 		t.Run(tc.group+"/"+tc.name, func(t *testing.T) {
 			client, calls := newTestClient(t, []stub{tc.stub()})
 			if _, err := tc.call(context.Background(), client); err != nil {
@@ -506,10 +511,15 @@ func TestSeason2aOperationsSendExactRequests(t *testing.T) {
 	}
 }
 
+func TestSeason2aOperationsRetryOnlyWhenReplaySafe(t *testing.T) {
+	assertRetryOnlyWhenReplaySafe(t, newOperationCases())
+}
+
 // Header-replay operations retry with the same key; reads retry; every other
 // mutation (domain-exact and unsupported alike) is single-attempt.
-func TestSeason2aOperationsRetryOnlyWhenReplaySafe(t *testing.T) {
-	for _, tc := range newOperationCases() {
+func assertRetryOnlyWhenReplaySafe(t *testing.T, cases []operationCase) {
+	t.Helper()
+	for _, tc := range cases {
 		t.Run(tc.group+"/"+tc.name, func(t *testing.T) {
 			limited := stub{status: 429, body: `{"error":"rate_limited"}`, headers: map[string]string{"Retry-After": "0"}}
 			client, calls := newTestClient(t, []stub{limited, tc.stub()})
@@ -765,52 +775,116 @@ func TestWebhookAcceptsSeasonPlatformEventNames(t *testing.T) {
 		`"season.ticket.transferred","season.ticket.transfer_cancelled"]}`)
 }
 
-func TestWebhookAcceptsAllPublicEventNames(t *testing.T) {
-	names := make([]WebhookEventName, 0, len(supportedWebhookEvents))
-	for name := range supportedWebhookEvents {
-		names = append(names, name)
+func TestWebhookEventNamesMatchTheAPI(t *testing.T) {
+	names := []WebhookEventName{
+		WebhookEventSeatBooked,
+		WebhookEventSeatReleased,
+		WebhookEventSeatBlocked,
+		WebhookEventHoldExpired,
+		WebhookEventHoldCreated,
+		WebhookEventHoldExtended,
+		WebhookEventEventCreated,
+		WebhookEventEventSoldOut,
+		WebhookEventObjectResaleListed,
+		WebhookEventObjectResaleUnlisted,
+		WebhookEventObjectResaleSold,
+		WebhookEventCustomerCreated,
+		WebhookEventCustomerEmailChanged,
+		WebhookEventCustomerEmailNewsRemoved,
+		WebhookEventOrderPaid,
+		WebhookEventOrderRefunded,
+		WebhookEventOrderCancelled,
+		WebhookEventSeasonTicketTransferSent,
+		WebhookEventSeasonTicketTransferred,
+		WebhookEventSeasonTicketTransferCancelled,
+		WebhookEventSeasonTicketIssued,
+		WebhookEventSeasonTicketVoided,
+		WebhookEventSeasonStructureActivated,
+		WebhookEventSeasonStructureClosed,
+		WebhookEventSeasonStructureArchived,
+		WebhookEventSeasonPlanPublished,
+		WebhookEventSeasonPlanSuperseded,
+		WebhookEventSeasonSalesOpened,
+		WebhookEventSeasonSalesPaused,
+		WebhookEventSeasonSalesEnded,
+		WebhookEventSeasonHoldCommitted,
+		WebhookEventSeasonHoldReleased,
+		WebhookEventSeasonHoldExpired,
+		WebhookEventSeasonBookingConfirmed,
+		WebhookEventSeasonBookingCancelled,
+		WebhookEventSeasonBookingEmergencyRequested,
+		WebhookEventSeasonOccurrenceReturned,
+		WebhookEventSeasonOccurrenceReclaimed,
+		WebhookEventSeasonRenewalOffered,
+		WebhookEventSeasonRenewalIntentReceived,
+		WebhookEventSeasonRenewalRenewed,
+		WebhookEventSeasonRenewalDeclined,
+		WebhookEventSeasonRenewalLapsed,
+		WebhookEventSeasonRenewalReleased,
+		WebhookEventSeasonOperationPartialTerminal,
+		WebhookEventSeasonAmendmentApplied,
+		WebhookEventSeasonPerformanceAdded,
+		WebhookEventSeasonPerformanceRemoved,
+		WebhookEventSeasonPerformancePast,
+		WebhookEventSeasonPerformancePostponed,
+		WebhookEventSeasonPerformanceCancelled,
+		WebhookEventSeasonPerformanceRescheduled,
+		WebhookEventSeasonBulkActionCompleted,
+		WebhookEventSeasonBlockReady,
+		WebhookEventSeasonBlockReleased,
+		WebhookEventSeasonOrderPaid,
+		WebhookEventSeasonOrderRefunded,
+		WebhookEventSeriesCreated,
+		WebhookEventSeriesDatesAdded,
+		WebhookEventGuestAdded,
+		WebhookEventGuestSeatChosen,
+		WebhookEventGuestSeatChanged,
+		WebhookEventGuestReleased,
+		WebhookEventGuestRemoved,
+		WebhookEventTicketCheckedIn,
 	}
-	want := []string{
-		"seat.booked", "seat.released", "seat.blocked", "hold.expired",
-		"hold.created", "hold.extended", "event.created", "event.soldout",
-		"object.resale.listed", "object.resale.unlisted", "object.resale.sold", "customer.created",
-		"customer.email_changed", "order.paid", "order.refunded", "order.cancelled",
-		"season.ticket.transfer_sent", "season.ticket.transferred", "season.ticket.transfer_cancelled", "season.ticket.issued",
-		"season.ticket.voided", "season.structure.activated", "season.structure.closed", "season.structure.archived",
-		"season.plan.published", "season.plan.superseded", "season.sales.opened", "season.sales.paused",
-		"season.sales.ended", "season.hold.committed", "season.hold.released", "season.hold.expired",
-		"season.booking.confirmed", "season.booking.cancelled", "season.booking.emergency_requested", "season.occurrence.returned",
-		"season.occurrence.reclaimed", "season.renewal.offered", "season.renewal.intent_received", "season.renewal.renewed",
-		"season.renewal.declined", "season.renewal.lapsed", "season.renewal.released", "season.operation.partial_terminal",
-		"season.amendment.applied", "season.performance.added", "season.performance.removed", "season.performance.past",
-		"season.performance.postponed", "season.performance.cancelled", "season.performance.rescheduled", "season.bulk_action.completed",
-		"season.block.ready", "season.block.released",
-		"season.order.paid", "season.order.refunded", "series.created", "series.dates_added",
-	}
-	if len(names) != 58 || len(want) != 58 {
-		t.Fatalf("supported names = %d, listed = %d, want 58", len(names), len(want))
-	}
-	for _, name := range want {
-		if _, ok := supportedWebhookEvents[WebhookEventName(name)]; !ok {
-			t.Errorf("%s is not accepted", name)
-		}
-	}
-	added := []WebhookEventName{
-		WebhookEventSeasonPerformancePostponed, WebhookEventSeasonPerformanceCancelled,
-		WebhookEventSeasonPerformanceRescheduled, WebhookEventSeasonBulkActionCompleted,
-		WebhookEventSeasonOrderPaid, WebhookEventSeasonStructureActivated,
-	}
+	want := `[` +
+		`"seat.booked","seat.released","seat.blocked","hold.expired","hold.created",` +
+		`"hold.extended","event.created","event.soldout","object.resale.listed",` +
+		`"object.resale.unlisted","object.resale.sold","customer.created",` +
+		`"customer.email_changed","customer.email_news_removed","order.paid","order.refunded",` +
+		`"order.cancelled","season.ticket.transfer_sent","season.ticket.transferred",` +
+		`"season.ticket.transfer_cancelled","season.ticket.issued","season.ticket.voided",` +
+		`"season.structure.activated","season.structure.closed","season.structure.archived",` +
+		`"season.plan.published","season.plan.superseded","season.sales.opened",` +
+		`"season.sales.paused","season.sales.ended","season.hold.committed",` +
+		`"season.hold.released","season.hold.expired","season.booking.confirmed",` +
+		`"season.booking.cancelled","season.booking.emergency_requested",` +
+		`"season.occurrence.returned","season.occurrence.reclaimed","season.renewal.offered",` +
+		`"season.renewal.intent_received","season.renewal.renewed","season.renewal.declined",` +
+		`"season.renewal.lapsed","season.renewal.released","season.operation.partial_terminal",` +
+		`"season.amendment.applied","season.performance.added","season.performance.removed",` +
+		`"season.performance.past","season.performance.postponed","season.performance.cancelled",` +
+		`"season.performance.rescheduled","season.bulk_action.completed","season.block.ready",` +
+		`"season.block.released","season.order.paid","season.order.refunded","series.created",` +
+		`"series.dates_added","guest.added","guest.seat_chosen","guest.seat_changed",` +
+		`"guest.released","guest.removed","ticket.checked_in"` +
+		`]`
 	client, calls := newTestClient(t, []stub{{status: 201, body: `{"sub":{"id":"wh_1"},"secret":"whsec_once"}`}})
-	if _, err := client.Webhooks.Create(context.Background(), "https://hooks.example", added); err != nil {
+	if _, err := client.Webhooks.Create(context.Background(), "https://hooks.example", names); err != nil {
 		t.Fatalf("Create: %v", err)
 	}
-	assertJSONBody(t, call(t, calls, 0).body, `{"url":"https://hooks.example","events":[`+
-		`"season.performance.postponed","season.performance.cancelled","season.performance.rescheduled",`+
-		`"season.bulk_action.completed","season.order.paid","season.structure.activated"]}`)
-	if _, err := client.Webhooks.Create(context.Background(), "https://hooks.example",
-		[]WebhookEventName{"season.unknown"}); err == nil {
-		t.Fatal("Create accepted an unknown event name")
+	assertJSONBody(t, call(t, calls, 0).body, `{"url":"https://hooks.example","events":`+want+`}`)
+}
+
+func TestWebhookAcceptsAnEventNameNewerThanThePackage(t *testing.T) {
+	client, calls := newTestClient(t, []stub{
+		{status: 201, body: `{"sub":{"id":"wh_1"},"secret":"whsec_once"}`},
+		{status: 200, body: `{"sub":{"id":"wh_1"}}`},
+	})
+	names := []WebhookEventName{"event.next_year"}
+	if _, err := client.Webhooks.Create(context.Background(), "https://hooks.example", names); err != nil {
+		t.Fatalf("Create: %v", err)
 	}
+	if _, err := client.Webhooks.Update(context.Background(), "wh_1", WebhookUpdateParams{Events: names}); err != nil {
+		t.Fatalf("Update: %v", err)
+	}
+	assertJSONBody(t, call(t, calls, 1).body, `{"events":["event.next_year"]}`)
 }
 
 func TestSeasonRequestsSendPriceTypesSaleSettingsContactsAndDateCancels(t *testing.T) {

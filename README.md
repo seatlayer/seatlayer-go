@@ -37,7 +37,7 @@ view from each seat (3D for venues up to 60,000 seats; the 2D map benchmarked at
 ## Install the Go seat booking SDK
 
 ```bash
-go get github.com/seatlayer/seatlayer-go@v0.9.0
+go get github.com/seatlayer/seatlayer-go@v0.11.0
 ```
 
 The module resolves straight from this repository through the Go module proxy, so there is no
@@ -296,6 +296,58 @@ _, err := client.Inventory.BookBestAvailable(ctx, eventKey, seatlayer.BestAvaila
 _, err = client.Inventory.BoxOfficeBook(ctx, eventKey, []string{"A-1", "A-2"}, "comp-14")
 ```
 
+## Guest lists and prices
+
+Put named guests on an event and give each one a personal link to choose their seats.
+`client.Guests` adds them one by one, from a file or from a tool that sends you rows, gives them
+seats, and tells you what changed. The event says who may book: `guests` (only the people on its
+list) or `both` (guests choose first, then everyone), with SeatLayer checkout or free bookings.
+
+```go
+created, err := client.Events.Create(ctx, seatlayer.EventCreateParams{
+    ChartID:     chartID,
+    Name:        "Members evening",
+    BookingMode: "free",
+    WhoCanBook:  "guests",
+})
+if err != nil {
+    return err
+}
+eventKey := created["meta"].(map[string]any)["key"].(string)
+
+_, err = client.Guests.Add(ctx, eventKey, seatlayer.EventGuestsAddParams{
+    Guests: []seatlayer.EventGuestInput{
+        {Name: "Sarah", Email: "sarah@example.com", SeatsAllowed: seatlayer.FieldValue(2)},
+    },
+    Send: "email", // SeatLayer emails each new guest their link
+})
+
+chosen, err := client.Guests.List(ctx, eventKey, &seatlayer.EventGuestListParams{Status: "chosen"})
+```
+
+Change what an event's tickets cost, or give single seats their own price. The revision you last
+read stops two writers overwriting each other.
+
+```go
+pricing, err := client.Events.RetrievePricing(ctx, eventKey)
+if err != nil {
+    return err
+}
+_, err = client.Events.UpdatePricing(ctx, eventKey, seatlayer.EventPricingUpdateParams{
+    ExpectedRevision: int(pricing["revision"].(float64)),
+    Categories: []seatlayer.EventCategoryPrice{ // every category, once
+        {Key: "stalls", Price: seatlayer.FieldValue(45.0)},
+        {Key: "balcony", Price: seatlayer.FieldValue(30.0)},
+    },
+})
+```
+
+`client.Events` also has group discounts (`ReplaceGroupDiscounts`), group bookings
+(`UpdateGroupBookings`), and the tickets scanned at the door (`ListCheckIns`).
+`Inventory.ListBookingChanges` lists each new booking and cancellation once, and
+`Inventory.PutUpForResale` puts a booked seat back on the market. `Customers.CreateHandoff` signs
+your own members in to their SeatLayer pages.
+
 ## Private and partner sales
 
 Channels reserve inventory for a partner, member group, presale, or other private allocation. A
@@ -404,8 +456,8 @@ feature policy live under `result.Session`. Pass `SafeModeOptions` only with `Mo
 
 Webhook methods expose the wire envelopes directly: `List` returns `WebhookList.Subs`, `Create`
 returns `WebhookCreateEnvelope` with the show-once `Secret`, and `Update` returns
-`WebhookEnvelope.Sub`. Use the `WebhookEvent…` constants for every event name this version accepts
-and `WebhookDeliveryListParams` for `limit`, `status`, and `before` filters.
+`WebhookEnvelope.Sub`. Use the `WebhookEvent…` constants for the event names this version
+knows (a newer name works too, as a string) and `WebhookDeliveryListParams` for `limit`, `status`, and `before` filters.
 
 Verify every delivery against the **raw** body. Decoding and re-encoding changes the bytes. In Go
 specifically, `encoding/json` marshals map keys in sorted order while a real delivery arrives in
@@ -419,19 +471,19 @@ func handleWebhook(w http.ResponseWriter, r *http.Request) {
         return
     }
 
-    event, err := seatlayer.VerifyWebhook(
+    event, err := seatlayer.VerifyTimedWebhook(
         payload,
-        r.Header.Get("X-SeatLayer-Signature"),
+        r.Header.Get("X-SeatLayer-Timed-Signature"),
         os.Getenv("SEATLAYER_WEBHOOK_SECRET"),
+        seatlayer.DefaultWebhookTolerance, // five minutes
     )
     if errors.Is(err, seatlayer.ErrWebhookVerification) {
-        w.WriteHeader(http.StatusBadRequest)
+        w.WriteHeader(http.StatusUnauthorized)
         return
     }
 
-    // The signed body carries "at", but nothing enforces a freshness window, so a
-    // captured delivery stays valid indefinitely. Deduplicate on occurrenceId:
-    // this is your replay protection, not an optimisation.
+    // SeatLayer sends an event again when your endpoint did not answer, so ignore
+    // an occurrenceId you have already handled.
     if alreadyProcessed(event["occurrenceId"].(string)) {
         w.WriteHeader(http.StatusOK)
         return
@@ -441,6 +493,11 @@ func handleWebhook(w http.ResponseWriter, r *http.Request) {
     w.WriteHeader(http.StatusOK)
 }
 ```
+
+`VerifyTimedWebhook` refuses a delivery signed more than five minutes ago, so a captured one cannot
+be sent to you again later. The last argument sets another limit. `VerifyWebhook` still checks the
+older `X-SeatLayer-Signature` header, which has no time in it. `Webhooks.SendTest` sends a test
+delivery to your address and returns what it answered.
 
 ## Errors
 
@@ -480,7 +537,7 @@ requests.
 ## Reliability
 
 **Retries.** Reads (`GET`/`HEAD`) retry 429, 408 and 5xx with exponential backoff and full jitter;
-`Retry-After` wins when the server sends it. Forty-three mutations use exact header replay:
+`Retry-After` wins when the server sends it. Forty-nine mutations use exact header replay:
 `Charts.Create`, `Charts.Copy`, `Templates.InstantiateTemplate`, `Events.Create`,
 `Workspaces.Create`, `PerformanceGroups.Create`, `Seasons.Create`, `Seasons.Update`,
 `Seasons.Delete`, `Seasons.CreatePlan`, `Seasons.UpdatePlan`, `Seasons.DeletePlan`,
@@ -492,9 +549,11 @@ requests.
 `Seasons.CancelOrder`, `Seasons.CancelOrderDate`, `Seasons.RefundPerformance`,
 `Seasons.ReleaseLapsedOffers`, `Seasons.CreateRenewalCheckout`, `Seasons.SetAsideBlock`, `Seasons.ReleaseBlock`, `Holders.Update`, `Holders.CreateTransfer`, `Holders.CreateReturn`,
 `Holders.CreateRenewalCheckout`, `Orders.RefundEventOrder`,
-`Orders.CancelEventOrder`, `EventSeries.Create`, `EventSeries.AddDates`, and `EventSeries.Update`. Other 4xx responses are never retried.
+`Orders.CancelEventOrder`, `EventSeries.Create`, `EventSeries.AddDates`,
+`EventSeries.Update`, `Events.Copy`, `Guests.Add`, `Guests.Import`, `Guests.SendLinks`,
+`Guests.Remind`, and `Guests.GiveToPartner`. Other 4xx responses are never retried.
 
-**Idempotency.** Those 43 replay-backed operations carry an `Idempotency-Key`, generated when you
+**Idempotency.** Those 49 replay-backed operations carry an `Idempotency-Key`, generated when you
 do not supply one and reused across attempts. All remaining SDK mutations are single-attempt. Some
 have a server-side domain idempotency contract, but the SDK does not retry them automatically. This
 includes inventory holds and bookings, show-once credential or secret creation, unsupported
@@ -536,19 +595,23 @@ return the CSV text as a `string`.
 
 | Service | Methods |
 | --- | --- |
-| `Charts` | `List` `All` `Create` `Retrieve` `Update` `Delete` `Copy` `Archive` `Unarchive` `Publish` |
+| `Charts` | `List` `All` `Create` `Retrieve` `Update` `Delete` `Copy` `Archive` `Unarchive` `Publish` `CreatePanoramaManifestJob` `RetrievePanoramaManifestJob` |
 | `Templates` | `InstantiateTemplate` |
-| `Events` | `List` `All` `Create` `Retrieve` `RetrieveConfigurationBinding` `UpdateConfigurationBinding` `Update` `Delete` `UpdatePoster` `DeletePoster` `UpdateChart` `Close` `Reopen` `Archive` `ListTicketReleases` `UpdateTicketReleases` `CloseTicketRelease` `RetrieveHoldTTL` `UpdateHoldTTL` `RetrieveReport` `RetrieveLog` `RetrieveBuyerCheckout` `ReplaceBuyerCheckout` `RetrievePaymentGateway` `ReplacePaymentGateway` `RetrieveSalesReadiness` `PreflightSales` `TransitionSales` `RetrieveBookingFee` `ReplaceBookingFee` `ListDiscountCodes` `CreateDiscountCode` `UpdateDiscountCode` `EndDiscountCode` `DeleteDiscountCode` |
+| `Events` | `List` `All` `Create` `Retrieve` `RetrieveConfigurationBinding` `UpdateConfigurationBinding` `Update` `Delete` `UpdatePoster` `DeletePoster` `UpdateChart` `Close` `Reopen` `Archive` `ListTicketReleases` `UpdateTicketReleases` `CloseTicketRelease` `RetrieveHoldTTL` `UpdateHoldTTL` `RetrieveReport` `RetrieveLog` `RetrieveBuyerCheckout` `ReplaceBuyerCheckout` `RetrievePaymentGateway` `ReplacePaymentGateway` `RetrieveSalesReadiness` `PreflightSales` `TransitionSales` `RetrieveBookingFee` `ReplaceBookingFee` `ListDiscountCodes` `CreateDiscountCode` `UpdateDiscountCode` `EndDiscountCode` `DeleteDiscountCode` `RetrieveGroupBookings` `UpdateGroupBookings` `ListGroups` `SendGroupLeaderLink` `ListCheckIns` `RetrievePricing` `UpdatePricing` `ListSeatPrices` `UpdateSeatPrices` `DeleteSeatPrices` `ListGroupDiscounts` `ReplaceGroupDiscounts` `ReplaceBookingFeeRule` `Unarchive` `End` `Copy` |
+| `Guests` | `Add` `List` `Retrieve` `Update` `Delete` `RotateLink` `Import` `RetrieveSummary` `ExportCSV` `RetrieveGroups` `ReplaceGroups` `CreateParty` `UpdateParty` `DeleteParty` `DeletePartyMember` `SendLinks` `Remind` `ReleaseSeats` `ReplaceSeats` `GiveSeats` `GiveBestSeats` `GiveToPartner` `ListHistory` `ListSources` `CreateSource` `UpdateSource` `DeleteSource` `RetrieveSourceSample` `RotateSourceHook` `ListEvents` |
 | `EventSeries` | `Create` `List` `Retrieve` `AddDates` `Update` |
 | `Orders` | `List` `Retrieve` `ListTickets` `ListEventOrders` `RetrieveEventOrder` `ExportEventOrdersCSV` `RefundEventOrder` `CancelEventOrder` `ResendEventOrderTickets` |
 | `Holders` | `ListCustomers` `Retrieve` `Update` `RevokeSessions` `ListSeasons` `ListTickets` `RetrieveTicket` `CreateTransfer` `ListTransfers` `CancelTransfer` `AcceptTransfer` `CreateReturn` `CreateRenewalCheckout` `DeclineRenewalOffer` |
+| `Customers` | `CreateHandoff` `RevokeHandoffs` |
 | `Channels` | `ListChannels` `CreateChannel` `UpdateChannel` `UpdateAssignments` `ListAllocation` `RetrieveAccessPreview` `RetrieveReport` `Pause` `Unpause` `Archive` `CreateBuyerAccessSession` `ListBuyerAccessSessions` `RevokeBuyerAccessSession` `CreateAccessLink` `ListAccessLinks` `RotateAccessLink` `RevokeAccessLink` |
-| `Inventory` | `Hold` `HoldBestAvailable` `BookBestAvailable` `ExtendHold` `RetrieveHold` `Release` `Book` `BoxOfficeBook` `Unbook` `Block` `Unblock` `UnblockAll` `RetrieveAvailability` `UpdateAvailability` `ListBookings` `RetrieveBooking` |
+| `Inventory` | `Hold` `HoldBestAvailable` `BookBestAvailable` `ExtendHold` `RetrieveHold` `Release` `Book` `BoxOfficeBook` `Unbook` `Block` `Unblock` `UnblockAll` `RetrieveAvailability` `UpdateAvailability` `ListBookings` `RetrieveBooking` `BlockWithReason` `BlockBestAvailable` `PutUpForResale` `RemoveFromResale` `ListResaleListings` `RetrieveResaleSummary` `ListBookingChanges` |
 | `Sessions` | `CreateManageSession` `RevokeManageSession` `CreateDesignerSession` `RevokeDesignerSession` |
-| `Webhooks` | `List` `Create` `Update` `Delete` `ListDeliveries` |
-| `Workspaces` | `List` `Create` `Retrieve` `Update` |
-| `PerformanceGroups` | `List` `Create` `Retrieve` `Delete` `Activate` `Close` `RetrieveLifecycle` `CreateBuyerAccessSession` `ListBuyerAccessSessions` `RevokeBuyerAccessSession` `RetrieveHold` `BookHold` `RetrieveBooking` |
+| `Webhooks` | `List` `Create` `Update` `Delete` `ListDeliveries` `SendTest` `RotateSecret` `ReplayDelivery` |
+| `Workspaces` | `List` `Create` `Retrieve` `Update` `UpdateWithParams` |
+| `PerformanceGroups` | `List` `Create` `Retrieve` `Delete` `Activate` `Close` `RetrieveLifecycle` `CreateBuyerAccessSession` `ListBuyerAccessSessions` `RevokeBuyerAccessSession` `RetrieveHold` `BookHold` `RetrieveBooking` `Update` |
 | `Seasons` | 90 operations for catalogue and Plan lifecycle, performances, package prices, publishing, checkout tests, sales windows, buyer access and booking, holder imports and the holder list, Season orders, renewals, hosted renewals and renewal checkouts, occurrence amendments and inventory returns, bulk refunds, lapsed-offer releases and their jobs, reports and CSV exports, audit, outbox, and support export |
+
+The client itself has `Me`, which checks the key and reads what it belongs to, and `Ready`.
 
 Full reference: [SeatLayer Go server SDK guide](https://docs.seatlayer.io/server-sdk/go/)
 

@@ -1170,7 +1170,8 @@ func TestWebhookEnvelopesAndDeliveryFilters(t *testing.T) {
 		`"mode":"test","environment":null,"uptime7d":null}`
 	client, calls := newTestClient(t, []stub{
 		{status: 200, body: `{"subs":[` + sub + `]}`},
-		{status: 201, body: `{"sub":` + sub + `,"secret":"whsec_once"}`},
+		{status: 201, body: `{"sub":` + sub + `,"secret":"whsec_once",` +
+			`"test":{"status":503,"ok":false,"event":"ping"}}`},
 		{status: 200, body: `{"sub":` + strings.Replace(sub, `"disabled":false`, `"disabled":true`, 1) + `}`},
 		{status: 200, body: `{"deliveries":[],"nextBefore":100}`},
 	})
@@ -1183,7 +1184,7 @@ func TestWebhookEnvelopesAndDeliveryFilters(t *testing.T) {
 		context.Background(), "https://hooks.example/seatlayer",
 		[]WebhookEventName{WebhookEventSeatBooked},
 	)
-	if err != nil || created.Secret != "whsec_once" {
+	if err != nil || created.Secret != "whsec_once" || created.Test == nil || created.Test.Status != 503 {
 		t.Fatalf("webhook create = %#v, %v", created, err)
 	}
 	disabled := true
@@ -1204,11 +1205,11 @@ func TestWebhookEnvelopesAndDeliveryFilters(t *testing.T) {
 	}
 }
 
-func TestWebhookEnumsRejectUnknownValuesBeforeTransport(t *testing.T) {
+func TestWebhooksRejectBadValuesBeforeTransport(t *testing.T) {
 	client, calls := newTestClient(t, nil)
 	_, err := client.Webhooks.Create(context.Background(), "https://hooks.example",
-		[]WebhookEventName{"booking.created"})
-	if err == nil || !strings.Contains(err.Error(), "supported webhook event names") {
+		[]WebhookEventName{})
+	if err == nil || !strings.Contains(err.Error(), "at least one webhook event") {
 		t.Fatalf("want event-name error, got %v", err)
 	}
 	_, err = client.Webhooks.ListDeliveries(context.Background(), "wh_1",

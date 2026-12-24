@@ -112,7 +112,13 @@ type EventSeriesUpdateParams struct {
 	// that date is a failed item of the job (season_date_cancelled), counted
 	// in job.failed but not in failedDates, which are the dates that could
 	// not be made.
-	Sales          string
+	Sales string
+	// SalesOpenAt opens sales on every upcoming date at this time, in epoch
+	// milliseconds; FieldNull removes it. Not together with Sales.
+	SalesOpenAt NullableField[int64]
+	// Website is "on" or "off": show the series on your SeatLayer website, or
+	// keep it off.
+	Website        string
 	IdempotencyKey string
 }
 
@@ -166,7 +172,11 @@ func (s *EventSeriesService) AddDates(
 func (s *EventSeriesService) Update(
 	ctx context.Context, eventKey string, p EventSeriesUpdateParams,
 ) (map[string]any, error) {
-	body := params("name", stringOrNil(p.Name), "sales", stringOrNil(p.Sales))
+	body := nullableFields(params(
+		"name", stringOrNil(p.Name),
+		"sales", stringOrNil(p.Sales),
+		"website", stringOrNil(p.Website),
+	), fieldRequestValue("salesOpenAt", p.SalesOpenAt))
 	if p.Prices != nil {
 		body["prices"] = p.Prices.requestValue()
 	}

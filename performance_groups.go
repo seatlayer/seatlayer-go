@@ -38,9 +38,18 @@ func (p *PerformanceGroupListParams) query() url.Values {
 // PerformanceGroupCreateParams describes a draft run. It must have two to
 // eight compatible assigned-seat events; the API enforces that compatibility.
 type PerformanceGroupCreateParams struct {
-	Name           string
-	EventKeys      []string
-	ExternalRef    NullableField[string]
+	Name        string
+	EventKeys   []string
+	ExternalRef NullableField[string]
+	// InclusionMode is "fixed" (the default: the whole run) or "flexible_dates"
+	// (a buyer chooses some of the dates).
+	InclusionMode string
+	// SelectionMode is "same_seat" on every date or "per_performance".
+	SelectionMode string
+	// Audience is "private", "unlisted" or "public".
+	Audience string
+	// CheckoutMode is "seatlayer" (SeatLayer checkout sells it) or "integrator".
+	CheckoutMode   NullableField[string]
 	IdempotencyKey string
 }
 
@@ -66,10 +75,16 @@ func (s *PerformanceGroupsService) List(
 func (s *PerformanceGroupsService) Create(
 	ctx context.Context, p PerformanceGroupCreateParams,
 ) (map[string]any, error) {
-	body := params("name", p.Name, "eventKeys", p.EventKeys)
-	if value, present := p.ExternalRef.requestValue(); present {
-		body["externalRef"] = value
-	}
+	body := nullableFields(params(
+		"name", p.Name,
+		"eventKeys", p.EventKeys,
+		"inclusionMode", stringOrNil(p.InclusionMode),
+		"selectionMode", stringOrNil(p.SelectionMode),
+		"audience", stringOrNil(p.Audience),
+	),
+		fieldRequestValue("externalRef", p.ExternalRef),
+		fieldRequestValue("checkoutMode", p.CheckoutMode),
+	)
 	return s.client.postHeaderReplay(ctx, "/v1/performance-groups", body, p.IdempotencyKey)
 }
 
@@ -78,6 +93,43 @@ func (s *PerformanceGroupsService) Retrieve(
 	ctx context.Context, performanceGroupKey string,
 ) (map[string]any, error) {
 	return s.client.get(ctx, performanceGroupPath(performanceGroupKey, ""), nil)
+}
+
+// PerformanceGroupUpdateParams changes a performance group. Zero values are
+// left out, except ExpectedRevision.
+type PerformanceGroupUpdateParams struct {
+	// Revision from the latest performance group read.
+	ExpectedRevision int
+	// New name.
+	Name string
+	// Your own reference, or FieldNull to clear it.
+	ExternalRef NullableField[string]
+	// "same_seat" or "per_performance".
+	SelectionMode string
+	// "private", "unlisted" or "public".
+	Audience string
+	// "closed", "open" or "paused".
+	SalesState string
+	// "seatlayer", "integrator", or FieldNull to clear it.
+	CheckoutMode NullableField[string]
+}
+
+// Update updates a performance group's name and sales settings. The expected
+// revision stops two writers overwriting each other. It is single-attempt.
+func (s *PerformanceGroupsService) Update(
+	ctx context.Context, performanceGroupKey string, p PerformanceGroupUpdateParams,
+) (map[string]any, error) {
+	body := nullableFields(params(
+		"expectedRevision", p.ExpectedRevision,
+		"name", stringOrNil(p.Name),
+		"selectionMode", stringOrNil(p.SelectionMode),
+		"audience", stringOrNil(p.Audience),
+		"salesState", stringOrNil(p.SalesState),
+	),
+		fieldRequestValue("externalRef", p.ExternalRef),
+		fieldRequestValue("checkoutMode", p.CheckoutMode),
+	)
+	return s.client.patch(ctx, performanceGroupPath(performanceGroupKey, ""), body)
 }
 
 // Delete removes a draft run only. Activated runs retain their audit identity.
@@ -121,9 +173,11 @@ func (s *PerformanceGroupsService) CreateBuyerAccessSession(
 	body := params(
 		"allowedOrigin", p.AllowedOrigin,
 		"includePublic", p.IncludePublic,
-		"channelIdsByEvent", p.ChannelIDsByEvent,
 		"expiresInSeconds", intOrNil(p.ExpiresInSeconds),
 	)
+	if p.ChannelIDsByEvent != nil {
+		body["channelIdsByEvent"] = p.ChannelIDsByEvent
+	}
 	if value, present := p.MaxQuantity.requestValue(); present {
 		body["maxQuantity"] = value
 	}

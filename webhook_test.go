@@ -6,8 +6,10 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
+	"time"
 )
 
 const testSecret = "whsec_test"
@@ -111,5 +113,51 @@ func TestVerifyWebhookHandlesNonASCII(t *testing.T) {
 	}
 	if event["venue"] != "Théâtre du Châtelet — 日本" {
 		t.Fatalf("venue = %v", event["venue"])
+	}
+}
+
+func signTimed(payload string, sentAt time.Time, secret string) string {
+	mac := hmac.New(sha256.New, []byte(secret))
+	fmt.Fprintf(mac, "%d.%s", sentAt.Unix(), payload)
+	return fmt.Sprintf("t=%d,v1=%s", sentAt.Unix(), hex.EncodeToString(mac.Sum(nil)))
+}
+
+func TestVerifyTimedWebhookAcceptsADeliverySentNow(t *testing.T) {
+	payload := `{"occurrenceId":"occ_1","name":"Zoë"}`
+	fresh := signTimed(payload, time.Now().Add(-4*time.Minute), testSecret)
+	// A signature version added to the header later must not stop today's check.
+	for _, header := range []string{fresh, fresh + ",v2=abc"} {
+		event, err := VerifyTimedWebhook([]byte(payload), header, testSecret, 0)
+		if err != nil || event["name"] != "Zoë" {
+			t.Fatalf("VerifyTimedWebhook(%q) = %v, %v", header, event, err)
+		}
+	}
+	old := signTimed(payload, time.Now().Add(-7*time.Minute), testSecret)
+	if _, err := VerifyTimedWebhook([]byte(payload), old, testSecret, 10*time.Minute); err != nil {
+		t.Fatalf("a wider window refused the delivery: %v", err)
+	}
+}
+
+func TestVerifyTimedWebhookRefuses(t *testing.T) {
+	payload := `{"ok":true}`
+	now := time.Now()
+	old := signTimed(payload, now.Add(-time.Hour), testSecret)
+	_, oldHex, _ := strings.Cut(old, ",")
+	for name, tc := range map[string]struct{ body, header, secret, want string }{
+		"an old delivery sent again": {payload, old, testSecret, "more than 5m0s"},
+		"a time in the future":       {payload, signTimed(payload, now.Add(time.Hour), testSecret), testSecret, "more than 5m0s"},
+		"a changed time":             {payload, fmt.Sprintf("t=%d,%s", now.Unix(), oldHex), testSecret, "did not match"},
+		"a changed body":             {payload + " ", signTimed(payload, now, testSecret), testSecret, "did not match"},
+		"another secret":             {payload, signTimed(payload, now, testSecret), "whsec_other", "did not match"},
+		"no header":                  {payload, "", testSecret, "missing X-SeatLayer-Timed-Signature"},
+		"the other header":           {payload, sign(payload, testSecret), testSecret, "unsupported signature format"},
+		"no secret":                  {payload, old, "", "secret is required"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := VerifyTimedWebhook([]byte(tc.body), tc.header, tc.secret, 0)
+			if !errors.Is(err, ErrWebhookVerification) || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("err = %v, want %q", err, tc.want)
+			}
+		})
 	}
 }

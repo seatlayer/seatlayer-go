@@ -9,6 +9,12 @@
 - `Retry-After` is honoured on a `503` as well as a `429`: up to 10 and 60 seconds. When the API
   asks for longer, the error comes back at once instead of blocking the call for that long.
 - An error answer cut half-way through its body keeps its status and its typed error.
+- Fixed: optional fields left nil were sent as JSON `null`. The API refused
+  `Sessions.CreateDesignerSession` without `CanPublish` (422 `invalid_can_publish`) and
+  `PerformanceGroups.CreateBuyerAccessSession` without `ChannelIDsByEvent` (422
+  `invalid_channel_scope`), and `Webhooks.Update` without `Disabled` turned a paused webhook back
+  on. Fields left nil now stay off the wire there and in `Charts.Update`, `Events.UpdateChart`, `Channels.UpdateChannel`,
+  `Channels.CreateAccessLink` and `Seasons.CreateHolderImport`.
 
 ## 0.10.0 (2026-12-14)
 

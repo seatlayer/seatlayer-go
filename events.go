@@ -222,7 +222,7 @@ func (s *EventsService) UpdateChart(
 		p = options[0]
 	}
 	body := params(
-		"acknowledgeDroppedAssignments", p.AcknowledgeDroppedAssignments,
+		"acknowledgeDroppedAssignments", pointerOrNil(p.AcknowledgeDroppedAssignments),
 		"reason", stringOrNil(p.Reason),
 	)
 	return s.client.post(ctx, "/v1/events/"+escape(eventKey)+"/update-chart", body, "")

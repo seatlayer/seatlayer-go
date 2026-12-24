@@ -110,7 +110,7 @@ func (s *ChartsService) Update(
 ) (map[string]any, error) {
 	body := params(
 		"name", stringOrNil(p.Name),
-		"issues", p.Issues,
+		"issues", pointerOrNil(p.Issues),
 	)
 	if p.Doc != nil {
 		body["doc"] = p.Doc

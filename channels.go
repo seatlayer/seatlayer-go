@@ -67,7 +67,7 @@ func (s *ChannelsService) UpdateChannel(
 	body := params(
 		"name", stringOrNil(p.Name),
 		"accessIntent", stringOrNil(p.AccessIntent),
-		"acknowledgeLiveAccess", p.AcknowledgeLiveAccess,
+		"acknowledgeLiveAccess", pointerOrNil(p.AcknowledgeLiveAccess),
 		"reason", stringOrNil(p.Reason),
 	)
 	return s.client.patch(ctx, s.path(eventKey, "/"+escape(channelID)), body)
@@ -249,7 +249,7 @@ func (s *ChannelsService) CreateAccessLink(
 		"maxRedemptions", intOrNil(p.MaxRedemptions),
 		"maxQuantity", intOrNil(p.MaxQuantity),
 		"sessionTtlSeconds", intOrNil(p.SessionTTLSeconds),
-		"includePublic", p.IncludePublic,
+		"includePublic", pointerOrNil(p.IncludePublic),
 		"reason", stringOrNil(p.Reason),
 	)
 	if value, present := p.Label.requestValue(); present {

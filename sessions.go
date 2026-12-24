@@ -85,10 +85,10 @@ func (s *SessionsService) CreateDesignerSession(
 		"chartId", p.ChartID,
 		"allowedOrigin", p.AllowedOrigin,
 		"authority", stringOrNil(p.Authority),
-		"canPublish", p.CanPublish,
+		"canPublish", pointerOrNil(p.CanPublish),
 		"mode", stringOrNil(p.Mode),
-		"safeModeOptions", p.SafeModeOptions,
-		"features", p.Features,
+		"safeModeOptions", pointerOrNil(p.SafeModeOptions),
+		"features", mapOrNil(p.Features),
 		"expiresInSeconds", intOrNil(p.ExpiresInSeconds),
 	)
 	response, err := s.client.post(ctx, "/v1/designer/sessions", body, "")

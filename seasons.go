@@ -458,7 +458,7 @@ func (s *SeasonsService) CreateHolderImport(
 ) (map[string]any, error) {
 	body := params(
 		"successorPlanActivationId", p.SuccessorPlanActivationID,
-		"dryRun", p.DryRun,
+		"dryRun", pointerOrNil(p.DryRun),
 		"rows", p.Rows,
 	)
 	return s.client.postHeaderReplay(ctx, seasonPath(seasonKey, "/imports"), body, p.IdempotencyKey)

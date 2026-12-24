@@ -121,9 +121,11 @@ func (s *PerformanceGroupsService) CreateBuyerAccessSession(
 	body := params(
 		"allowedOrigin", p.AllowedOrigin,
 		"includePublic", p.IncludePublic,
-		"channelIdsByEvent", p.ChannelIDsByEvent,
 		"expiresInSeconds", intOrNil(p.ExpiresInSeconds),
 	)
+	if p.ChannelIDsByEvent != nil {
+		body["channelIdsByEvent"] = p.ChannelIDsByEvent
+	}
 	if value, present := p.MaxQuantity.requestValue(); present {
 		body["maxQuantity"] = value
 	}

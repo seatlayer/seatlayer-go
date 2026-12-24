@@ -54,7 +54,7 @@ func (s *WebhooksService) Update(
 	response, err := s.client.patch(ctx, "/v1/webhooks/"+escape(webhookID), params(
 		"url", stringOrNil(p.URL),
 		"events", webhookEventsOrNil(p.Events),
-		"disabled", p.Disabled,
+		"disabled", pointerOrNil(p.Disabled),
 	))
 	if err != nil {
 		return WebhookEnvelope{}, err

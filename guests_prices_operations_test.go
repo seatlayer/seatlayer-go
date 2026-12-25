@@ -145,13 +145,14 @@ func guestsPricesCases() []operationCase {
 				ZoneID:                    "zone-1",
 				NearLabels:                []string{"A-1"},
 				PreferAisle:               true,
+				Accessibility:             []string{"step-free"},
 				ChannelIDs:                []string{"ch_1"},
 				IgnoreChannelRestrictions: true,
 				Reason:                    "Reseat",
 			})
 		}, want: "POST /v1/events/ev%20a%2F1/best-available-block",
 			body: `{"qty":3,"releaseAt":1798848000000,"blockRef":"offer-1","categoryKey":"stalls",` +
-				`"zoneId":"zone-1","nearLabels":["A-1"],"preferAisle":true,"channelIds":["ch_1"],` +
+				`"zoneId":"zone-1","nearLabels":["A-1"],"preferAisle":true,"accessibility":["step-free"],"channelIds":["ch_1"],` +
 				`"ignoreChannelRestrictions":true,"reason":"Reseat"}`},
 		{group: "inventory", name: "PutUpForResale", call: func(ctx context.Context, c *Client) (any, error) {
 			return c.Inventory.PutUpForResale(ctx, "ev a/1", PutUpForResaleParams{

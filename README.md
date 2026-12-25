@@ -37,7 +37,7 @@ view from each seat (3D for venues up to 60,000 seats; the 2D map benchmarked at
 ## Install the Go seat booking SDK
 
 ```bash
-go get github.com/seatlayer/seatlayer-go@v0.11.0
+go get github.com/seatlayer/seatlayer-go@v0.12.0
 ```
 
 The module resolves straight from this repository through the Go module proxy, so there is no

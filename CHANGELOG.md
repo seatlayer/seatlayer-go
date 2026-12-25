@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.12.0 (2026-12-25)
+
+- New: `Inventory.HoldBestAvailable`, `Inventory.BookBestAvailable` and
+  `Inventory.BlockBestAvailable` take `Accessibility`: only seats with at least one of these
+  accessibility needs. With `wheelchair`, the companion seat beside the space may be picked too.
+- New: when too few other seats were free and the pick holds a wheelchair space or a companion seat
+  nobody asked for, the answer has `onlyWheelchairPlacesLeft`.
+
 ## 0.11.0 (2026-12-24)
 
 - New: guest lists. `Guests` has 30 calls that put named guests on an event (`Guests.Add`), send

@@ -54,21 +54,23 @@ func addedOptionCases() []operationCase {
 			body: `{"ticketTypes":null,"minTickets":null,"oncePerCustomer":false}`},
 		{group: "inventory", name: "HoldBestAvailable", call: func(ctx context.Context, c *Client) (any, error) {
 			return c.Inventory.HoldBestAvailable(ctx, "ev_1", BestAvailableParams{
-				Qty:         2,
-				NearLabels:  []string{"A-1"},
-				PreferAisle: true,
+				Qty:           2,
+				NearLabels:    []string{"A-1"},
+				PreferAisle:   true,
+				Accessibility: []string{"wheelchair"},
 			})
 		}, want: "POST /v1/events/ev_1/best-available",
-			body: `{"qty":2,"nearLabels":["A-1"],"preferAisle":true}`},
+			body: `{"qty":2,"nearLabels":["A-1"],"preferAisle":true,"accessibility":["wheelchair"]}`},
 		{group: "inventory", name: "BookBestAvailable", call: func(ctx context.Context, c *Client) (any, error) {
 			return c.Inventory.BookBestAvailable(ctx, "ev_1", BestAvailableParams{
-				Qty:         2,
-				BookingRef:  "order-1",
-				NearLabels:  []string{"A-1"},
-				PreferAisle: true,
+				Qty:           2,
+				BookingRef:    "order-1",
+				NearLabels:    []string{"A-1"},
+				PreferAisle:   true,
+				Accessibility: []string{"wheelchair"},
 			})
 		}, want: "POST /v1/events/ev_1/best-available-book",
-			body: `{"qty":2,"bookingRef":"order-1","nearLabels":["A-1"],"preferAisle":true}`},
+			body: `{"qty":2,"bookingRef":"order-1","nearLabels":["A-1"],"preferAisle":true,"accessibility":["wheelchair"]}`},
 		{group: "inventory", name: "Book", call: func(ctx context.Context, c *Client) (any, error) {
 			return c.Inventory.Book(ctx, "ev_1", BookParams{
 				Labels:     []string{"A-1", "A-2"},

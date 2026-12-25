@@ -85,6 +85,9 @@ type BestAvailableParams struct {
 	NearLabels []string
 	// PreferAisle starts from the aisle.
 	PreferAisle bool
+	// Accessibility picks only objects with at least one of these needs, such as
+	// "wheelchair".
+	Accessibility []string
 }
 
 // HoldBestAvailable picks the best free objects and holds them.
@@ -104,6 +107,7 @@ func (s *InventoryService) HoldBestAvailable(
 		"reason", stringOrNil(p.Reason),
 		"nearLabels", sliceOrNil(p.NearLabels),
 		"preferAisle", boolOrNil(p.PreferAisle),
+		"accessibility", sliceOrNil(p.Accessibility),
 	)
 	return s.client.post(ctx, s.path(eventKey, "/best-available"), body, p.IdempotencyKey)
 }
@@ -131,6 +135,7 @@ func (s *InventoryService) BookBestAvailable(
 		"reason", stringOrNil(p.Reason),
 		"nearLabels", sliceOrNil(p.NearLabels),
 		"preferAisle", boolOrNil(p.PreferAisle),
+		"accessibility", sliceOrNil(p.Accessibility),
 	)
 	return s.client.post(ctx, s.path(eventKey, "/best-available-book"), body, p.IdempotencyKey)
 }
@@ -292,6 +297,9 @@ type BlockBestAvailableParams struct {
 	NearLabels []string
 	// Whether to prefer seats on an aisle.
 	PreferAisle bool
+	// Only objects with at least one of these accessibility needs, such as
+	// "wheelchair".
+	Accessibility []string
 	// Sales channels to pick from.
 	ChannelIDs []string
 	// Whether to pick from every channel.
@@ -314,6 +322,7 @@ func (s *InventoryService) BlockBestAvailable(
 		"zoneId", stringOrNil(p.ZoneID),
 		"nearLabels", sliceOrNil(p.NearLabels),
 		"preferAisle", boolOrNil(p.PreferAisle),
+		"accessibility", sliceOrNil(p.Accessibility),
 		"channelIds", sliceOrNil(p.ChannelIDs),
 		"ignoreChannelRestrictions", boolOrNil(p.IgnoreChannelRestrictions),
 		"reason", stringOrNil(p.Reason),

@@ -55,11 +55,24 @@ func (s *SessionsService) RevokeManageSession(ctx context.Context, eventKey, ses
 	return err
 }
 
+// DesignerOwnID names a workspace or a chart by your own id. It is made when
+// there is none yet.
+type DesignerOwnID struct {
+	ExternalRef string `json:"externalRef"`
+	// Name is used when it is made. Empty: ExternalRef is the name.
+	Name string `json:"name,omitempty"`
+}
+
 // DesignerSessionParams scopes an embedded-Designer token.
 type DesignerSessionParams struct {
+	// WorkspaceID is SeatLayer's id of the workspace. Set this or Workspace.
 	WorkspaceID string
-	// ChartID must already exist — create or copy a chart first.
-	ChartID       string
+	// Workspace names the workspace by your own id.
+	Workspace *DesignerOwnID
+	// ChartID is SeatLayer's id of the chart. Set this or Chart.
+	ChartID string
+	// Chart names the chart by your own id, in the workspace.
+	Chart         *DesignerOwnID
 	AllowedOrigin string
 	// Authority is "read-only", "edit", or "publish".
 	Authority string
@@ -83,8 +96,10 @@ func (s *SessionsService) CreateDesignerSession(
 	ctx context.Context, p DesignerSessionParams,
 ) (DesignerSessionEnvelope, error) {
 	body := params(
-		"workspaceId", p.WorkspaceID,
-		"chartId", p.ChartID,
+		"workspaceId", stringOrNil(p.WorkspaceID),
+		"workspace", pointerOrNil(p.Workspace),
+		"chartId", stringOrNil(p.ChartID),
+		"chart", pointerOrNil(p.Chart),
 		"allowedOrigin", p.AllowedOrigin,
 		"authority", stringOrNil(p.Authority),
 		"canPublish", pointerOrNil(p.CanPublish),

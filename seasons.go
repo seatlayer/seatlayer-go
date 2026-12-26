@@ -787,6 +787,20 @@ type SeasonPackagePricesParams struct {
 	IdempotencyKey string
 }
 
+// SeasonStandingArea is one standing area a Season sells.
+type SeasonStandingArea struct {
+	// AreaID is the area's id on the floor plan, from ListStandingAreas.
+	AreaID string `json:"areaId"`
+	// MaxPlaces is the most places the Season may sell here. Zero sets no limit.
+	MaxPlaces int `json:"maxPlaces,omitempty"`
+}
+
+// SeasonStandingAreasParams replaces the standing areas a Season sells.
+type SeasonStandingAreasParams struct {
+	Areas          []SeasonStandingArea
+	IdempotencyKey string
+}
+
 // SeasonMarkPastParams marks a Season performance as past.
 type SeasonMarkPastParams struct {
 	Force          bool
@@ -1053,6 +1067,27 @@ func (s *SeasonsService) ReplacePackagePrices(
 	return s.client.mutationHeaderReplay(ctx, http.MethodPut,
 		seasonPath(seasonKey, "/plans/"+escape(planKey)+"/prices"),
 		params("prices", prices, "currency", stringOrNil(p.Currency)), p.IdempotencyKey)
+}
+
+// ListStandingAreas lists the floor plan's standing areas and which of them the
+// Season sells.
+func (s *SeasonsService) ListStandingAreas(ctx context.Context, seasonKey string) (map[string]any, error) {
+	return s.client.get(ctx, seasonPath(seasonKey, "/standing-areas"), nil)
+}
+
+// ReplaceStandingAreas chooses the standing areas a Season sells. An area left
+// out stops selling for the Season; places already sold stay sold. It is retried
+// safely with one Idempotency-Key.
+func (s *SeasonsService) ReplaceStandingAreas(
+	ctx context.Context, seasonKey string, p SeasonStandingAreasParams,
+) (map[string]any, error) {
+	areas := p.Areas
+	if areas == nil {
+		// areas is required on the wire; an empty list sells none.
+		areas = []SeasonStandingArea{}
+	}
+	return s.client.mutationHeaderReplay(ctx, http.MethodPut,
+		seasonPath(seasonKey, "/standing-areas"), params("areas", areas), p.IdempotencyKey)
 }
 
 // ListPrices lists every package price table for the Season.

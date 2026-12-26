@@ -105,6 +105,15 @@ func newOperationCases() []operationCase {
 			})
 		}, want: "PUT " + seasonBase + "/plans/plan%2F1/prices",
 			body: `{"prices":[{"categoryKey":"cat_a","unitPrice":12000}],"currency":"EUR"}`, replay: true},
+		{group: "seasons", name: "ListStandingAreas", call: func(ctx context.Context, c *Client) (any, error) {
+			return c.Seasons.ListStandingAreas(ctx, season)
+		}, want: "GET " + seasonBase + "/standing-areas"},
+		{group: "seasons", name: "ReplaceStandingAreas", call: func(ctx context.Context, c *Client) (any, error) {
+			return c.Seasons.ReplaceStandingAreas(ctx, season, SeasonStandingAreasParams{
+				Areas: []SeasonStandingArea{{AreaID: "north", MaxPlaces: 250}, {AreaID: "south"}},
+			})
+		}, want: "PUT " + seasonBase + "/standing-areas",
+			body: `{"areas":[{"areaId":"north","maxPlaces":250},{"areaId":"south"}]}`, replay: true},
 		{group: "seasons", name: "ListPrices", call: func(ctx context.Context, c *Client) (any, error) {
 			return c.Seasons.ListPrices(ctx, season)
 		}, want: "GET " + seasonBase + "/prices"},
@@ -486,9 +495,9 @@ func TestSeason2aOperationsCoverTheSpec(t *testing.T) {
 	for _, tc := range newOperationCases() {
 		counts[tc.group]++
 	}
-	want := map[string]int{"seasons": 42, "holders": 14, "orders": 9, "eventSales": 14, "eventSeries": 5}
+	want := map[string]int{"seasons": 44, "holders": 14, "orders": 9, "eventSales": 14, "eventSeries": 5}
 	if !reflect.DeepEqual(counts, want) {
-		t.Fatalf("operation cases per group = %v, want %v (84 in all)", counts, want)
+		t.Fatalf("operation cases per group = %v, want %v (86 in all)", counts, want)
 	}
 }
 

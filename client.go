@@ -36,11 +36,11 @@ package seatlayer
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"math"
 	"math/rand"
 	"net/http"
 	"net/url"
@@ -53,23 +53,26 @@ import (
 const (
 	// DefaultBaseURL is the public API.
 	DefaultBaseURL = "https://api.seatlayer.io"
-	// DefaultMaxRetries counts total attempts, not extra ones.
-	DefaultMaxRetries = 3
-	// DefaultTimeout applies per attempt.
+	// DefaultMaxRetries is the most times one call is sent, the first included.
+	DefaultMaxRetries = 5
+	// DefaultTimeout is the time limit of one try. The first try of a read gets
+	// at most five seconds.
 	DefaultTimeout = 30 * time.Second
+	// DefaultTotalTimeout is the time limit of the whole call, with every try and
+	// wait. A longer http.Client Timeout raises it. Only the wait a 429 asks for
+	// may go past it; a limit set with WithTotalTimeout is never passed.
+	DefaultTotalTimeout = time.Minute
 
 	// Version is this module's release; the User-Agent carries it so the API can
 	// tell SDK versions apart.
-	Version = "0.12.0"
+	Version = "0.13.0"
 
 	userAgent = "seatlayer-go/" + Version
 
-	// The longest Retry-After the client sleeps through on its own, in seconds. A
-	// rate-limit window rolls over within a minute. A longer wait goes back to the
-	// caller as the error, which carries the number, instead of blocking a request
-	// handler for it.
-	maxRateLimitWait   = 60
-	maxUnavailableWait = 10
+	// Connections that are kept, and for how long. Firewalls and NATs drop idle
+	// ones without a word.
+	maxIdleConnections = 10
+	maxIdleTime        = time.Minute
 )
 
 // idempotencyKeyPattern is the API's own charset for Idempotency-Key.
@@ -101,6 +104,9 @@ type Client struct {
 	maxRetries int
 	mode       string
 	httpClient *http.Client
+	// totalTimeout is zero until the caller sets one.
+	totalTimeout time.Duration
+	sleep        func(context.Context, time.Duration) error
 }
 
 type rawRequestBody struct {
@@ -116,13 +122,21 @@ func WithBaseURL(baseURL string) Option {
 	return func(c *Client) { c.baseURL = strings.TrimRight(baseURL, "/") }
 }
 
-// WithMaxRetries sets total attempts for retryable failures.
+// WithMaxRetries sets the most times one call is sent, the first included. 1
+// turns repeats off.
 func WithMaxRetries(attempts int) Option {
 	return func(c *Client) { c.maxRetries = attempts }
 }
 
+// WithTotalTimeout sets the time limit of the whole call, with every try and
+// wait. See DefaultTotalTimeout.
+func WithTotalTimeout(limit time.Duration) Option {
+	return func(c *Client) { c.totalTimeout = limit }
+}
+
 // WithHTTPClient supplies your own http.Client — for a custom transport, a
-// proxy, or a test server. Its Timeout applies per attempt.
+// proxy, or a test server. Its Timeout is the time limit of one try. Without a
+// Transport it gets the SDK's own.
 func WithHTTPClient(httpClient *http.Client) Option {
 	return func(c *Client) { c.httpClient = httpClient }
 }
@@ -150,6 +164,7 @@ func New(secretKey string, options ...Option) (*Client, error) {
 		baseURL:    DefaultBaseURL,
 		maxRetries: DefaultMaxRetries,
 		httpClient: &http.Client{Timeout: DefaultTimeout},
+		sleep:      sleepCtx,
 	}
 	switch {
 	case strings.HasPrefix(secretKey, "sk_test_"):
@@ -163,6 +178,7 @@ func New(secretKey string, options ...Option) (*Client, error) {
 	for _, option := range options {
 		option(client)
 	}
+	client.httpClient = withOwnConnections(client.httpClient)
 
 	client.Charts = &ChartsService{client: client}
 	client.Channels = &ChannelsService{client: client}
@@ -181,6 +197,30 @@ func New(secretKey string, options ...Option) (*Client, error) {
 	client.Workspaces = &WorkspacesService{client: client}
 
 	return client, nil
+}
+
+// withOwnConnections gives an http.Client without a Transport one that speaks
+// HTTP/1.1. A kept connection can die without a word. Over HTTP/1.1 the request
+// that gets no answer takes its connection down with it; over HTTP/2 all later
+// requests would go on waiting on the same dead one.
+func withOwnConnections(httpClient *http.Client) *http.Client {
+	// A replaced DefaultTransport (tracing, a mock) is there to be used.
+	standard, ok := http.DefaultTransport.(*http.Transport)
+	if httpClient.Transport != nil || !ok {
+		return httpClient
+	}
+	transport := standard.Clone()
+	if transport.TLSClientConfig == nil {
+		transport.TLSClientConfig = &tls.Config{}
+	}
+	transport.TLSClientConfig.NextProtos = []string{"http/1.1"}
+	transport.ForceAttemptHTTP2 = false
+	transport.TLSNextProto = map[string]func(string, *tls.Conn) http.RoundTripper{}
+	transport.MaxIdleConnsPerHost = maxIdleConnections
+	transport.IdleConnTimeout = maxIdleTime
+	own := *httpClient
+	own.Transport = transport
+	return &own
 }
 
 // Mode reports "live" or "test", derived from the key prefix.
@@ -202,9 +242,9 @@ func (c *Client) Me(ctx context.Context) (map[string]any, error) {
 	return c.Do(ctx, http.MethodGet, "/v1/me", nil, nil, "")
 }
 
-// Do is the escape hatch for surface this SDK does not wrap yet. Reads retain
-// retries; raw mutations are single-attempt because their replay contract is
-// unknown.
+// Do is the escape hatch for surface this SDK does not wrap yet. A read is sent
+// again when it fails. A change is sent once, because the SDK cannot know that
+// an unknown operation is safe to repeat.
 func (c *Client) Do(
 	ctx context.Context,
 	method, path string,
@@ -212,32 +252,37 @@ func (c *Client) Do(
 	body any,
 	idempotencyKey string,
 ) (map[string]any, error) {
-	return c.do(ctx, method, path, query, body, idempotencyKey, false)
+	again := repeatOnce
+	if method == http.MethodGet || method == http.MethodHead {
+		again = repeatRead
+	}
+	decoded, _, err := c.do(ctx, method, path, query, body, idempotencyKey, again)
+	return decoded, err
 }
 
-// do keeps mutation retry policy out of the raw escape hatch. Only resource
-// methods backed by the API's exact response replay opt in to headerReplay.
+// do keeps the repeat policy out of the raw escape hatch: only resource methods
+// say that a mutation may be sent again. It reports whether the request was
+// sent more than once.
 func (c *Client) do(
 	ctx context.Context,
 	method, path string,
 	query url.Values,
 	body any,
 	idempotencyKey string,
-	headerReplay bool,
-) (map[string]any, error) {
-	responseBody, status, err := c.send(
-		ctx, method, path, query, body, idempotencyKey, headerReplay, "application/json")
+	again repeat,
+) (map[string]any, bool, error) {
+	answer, err := c.send(ctx, method, path, query, body, idempotencyKey, again, "application/json")
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	if status == http.StatusNoContent || len(responseBody) == 0 {
-		return map[string]any{}, nil
+	if answer.status == http.StatusNoContent || len(answer.body) == 0 {
+		return map[string]any{}, answer.repeated, nil
 	}
 	var decoded map[string]any
-	if err := json.Unmarshal(responseBody, &decoded); err != nil {
-		return nil, fmt.Errorf("seatlayer: decoding response: %w", err)
+	if err := json.Unmarshal(answer.body, &decoded); err != nil {
+		return nil, false, fmt.Errorf("seatlayer: decoding response: %w", err)
 	}
-	return decoded, nil
+	return decoded, answer.repeated, nil
 }
 
 // getText reads a route that answers with text rather than JSON, such as a
@@ -246,24 +291,32 @@ func (c *Client) do(
 func (c *Client) getText(
 	ctx context.Context, path string, query url.Values, accept string,
 ) (string, error) {
-	responseBody, _, err := c.send(ctx, http.MethodGet, path, query, nil, "", false, accept)
+	answer, err := c.send(ctx, http.MethodGet, path, query, nil, "", repeatRead, accept)
 	if err != nil {
 		return "", err
 	}
-	return string(responseBody), nil
+	return string(answer.body), nil
 }
 
-// send runs one logical request with its retry policy and returns the raw
-// success body and status. Callers decide how to read the body.
+// answer is a success: its raw body, and whether the request was sent more than
+// once. The answer may then be about an earlier try.
+type answer struct {
+	status   int
+	body     []byte
+	repeated bool
+}
+
+// send runs one logical request with its repeat policy. Callers decide how to
+// read the body.
 func (c *Client) send(
 	ctx context.Context,
 	method, path string,
 	query url.Values,
 	body any,
 	idempotencyKey string,
-	headerReplay bool,
+	again repeat,
 	accept string,
-) ([]byte, int, error) {
+) (answer, error) {
 	endpoint := c.baseURL + path
 	if len(query) > 0 {
 		endpoint += "?" + query.Encode()
@@ -281,7 +334,7 @@ func (c *Client) send(
 		} else {
 			encoded, err := json.Marshal(body)
 			if err != nil {
-				return nil, 0, fmt.Errorf("seatlayer: encoding request body: %w", err)
+				return answer{}, fmt.Errorf("seatlayer: encoding request body: %w", err)
 			}
 			payload = encoded
 		}
@@ -295,103 +348,154 @@ func (c *Client) send(
 		header.Set("Content-Type", contentType)
 	}
 
-	// Only operations with exact server-side response replay get an automatic
-	// key. A caller key on any other mutation is forwarded, but cannot opt that
-	// operation into automatic retries.
-	if method != http.MethodGet && method != http.MethodHead {
+	replayKey := ""
+	if again != repeatRead {
 		key := idempotencyKey
-		if key == "" && headerReplay {
+		if key == "" && again == repeatReplay {
 			key = newIdempotencyKey()
 		}
-		if key != "" && !idempotencyKeyPattern.MatchString(key) {
-			return nil, 0, fmt.Errorf(
-				"seatlayer: invalid Idempotency-Key %q: allowed characters are A-Z a-z 0-9 . _ : - and the length must be 1-128",
-				key)
-		}
 		if key != "" {
+			if !idempotencyKeyPattern.MatchString(key) {
+				return answer{}, fmt.Errorf(
+					"seatlayer: invalid Idempotency-Key %q: allowed characters are A-Z a-z 0-9 . _ : - and the length must be 1-128",
+					key)
+			}
+			// Set once before the loop, so every try carries one key.
 			header.Set("Idempotency-Key", key)
 		}
+		if again == repeatReplay {
+			replayKey = key
+		}
 	}
-	retryAllowed := method == http.MethodGet || method == http.MethodHead || headerReplay
 
-	var lastErr error
-	for attempt := 0; attempt < c.maxRetries; attempt++ {
-		var reader io.Reader
-		if payload != nil {
-			reader = bytes.NewReader(payload)
+	totalTries := max(1, c.maxRetries)
+	totalTimeout := c.totalTimeout
+	if totalTimeout <= 0 {
+		totalTimeout = max(DefaultTotalTimeout, c.httpClient.Timeout)
+	}
+	deadline := time.Now().Add(totalTimeout)
+
+	// Tries that got no usable answer. An answer that the first try is still
+	// running is not one.
+	failures, stillRunning := 0, 0
+	var crashed error
+	for sent := 1; ; sent++ {
+		lastTry := failures >= totalTries-1
+		limit := time.Until(deadline)
+		// A long download is not cut short: it is being answered.
+		if again == repeatRead && sent == 1 && !lastTry && accept == "application/json" {
+			limit = min(limit, firstReadTimeout)
+		}
+		status, responseHeader, responseBody, neverSent, err := c.try(
+			ctx, limit, method, endpoint, header, payload, again)
+		if err == nil && status >= 200 && status < 300 {
+			return answer{status: status, body: responseBody, repeated: sent > 1}, nil
 		}
 
-		request, err := http.NewRequestWithContext(ctx, method, endpoint, reader)
-		if err != nil {
-			return nil, 0, fmt.Errorf("seatlayer: building request: %w", err)
-		}
-		request.Header = header.Clone()
-		if !retryAllowed {
-			sendOnce(request)
-		}
-
-		response, err := c.httpClient.Do(request)
+		var failure error
+		var wait time.Duration
+		var retry, rateLimited bool
 		if err != nil {
 			// A cancelled context is the caller's decision, not a transient fault.
 			if ctx.Err() != nil {
-				return nil, 0, &ConnectionError{Op: method + " " + path, Err: ctx.Err()}
+				err = ctx.Err()
 			}
-			lastErr = &ConnectionError{Op: method + " " + path, Err: err}
-			if retryAllowed && attempt < c.maxRetries-1 {
-				if err := sleepCtx(ctx, jitter(attempt)); err != nil {
-					return nil, 0, err
+			failure = &ConnectionError{Op: method + " " + path, Err: err, IdempotencyKey: replayKey}
+			failures++
+			retry = ctx.Err() == nil && !lastTry && (again != repeatOnce || neverSent)
+			wait = failureWait(failures)
+		} else {
+			// A proxy or WAF can answer with HTML; that must not become a decode
+			// failure that hides the real status from the caller.
+			errorBody := map[string]any{}
+			_ = json.Unmarshal(responseBody, &errorBody)
+			retryAfter := parseRetryAfter(responseHeader, errorBody)
+			failure = errorFromResponse(status, errorBody, responseHeader.Get("X-Request-ID"),
+				retryAfter, replayKey)
+
+			if again == repeatReplay && status == http.StatusConflict &&
+				firstString(errorBody["code"], errorBody["error"], "") == "idempotency_in_progress" {
+				// An earlier try is still running, and its answer will be this call's
+				// answer. After a 500 nothing is running any more: the 500 is the news.
+				if crashed != nil {
+					return answer{}, crashed
 				}
-				continue
-			}
-			return nil, 0, lastErr
-		}
-
-		responseBody, readErr := io.ReadAll(response.Body)
-		response.Body.Close()
-		// A cut error answer still has its status, which says more than the cut
-		// does, so only a cut success counts as a failed connection.
-		if readErr != nil && response.StatusCode < 400 {
-			lastErr = &ConnectionError{Op: method + " " + path, Err: readErr}
-			if retryAllowed && attempt < c.maxRetries-1 {
-				if err := sleepCtx(ctx, jitter(attempt)); err != nil {
-					return nil, 0, err
+				stillRunning++
+				wait, retry = answerWait(status, min(stillRunning, 4), retryAfter)
+			} else {
+				failures++
+				if status == http.StatusInternalServerError {
+					crashed = failure
 				}
-				continue
-			}
-			return nil, 0, lastErr
-		}
-
-		if response.StatusCode >= 200 && response.StatusCode < 300 {
-			return responseBody, response.StatusCode, nil
-		}
-
-		// A proxy or WAF can answer with HTML; that must not become a decode
-		// failure that hides the real status from the caller.
-		errorBody := map[string]any{}
-		_ = json.Unmarshal(responseBody, &errorBody)
-
-		retryAfter := parseRetryAfter(response.Header, errorBody)
-
-		if retryAllowed && isRetryable(response.StatusCode) && attempt < c.maxRetries-1 {
-			if wait, ok := retryDelay(response.StatusCode, attempt, retryAfter); ok {
-				if err := sleepCtx(ctx, wait); err != nil {
-					return nil, 0, err
-				}
-				continue
+				rateLimited = status == http.StatusTooManyRequests
+				wait, retry = answerWait(status, failures, retryAfter)
+				retry = retry && !lastTry && isRetryable(status) &&
+					// A refused call did nothing. After any other failure a call that could
+					// happen twice is not repeated.
+					(again != repeatOnce || rateLimited) &&
+					// The API knows when even the same key must not be sent again.
+					!(again == repeatReplay && errorBody["retryable"] == false)
 			}
 		}
-		if retryAfter < 0 {
-			retryAfter = 1
-		}
 
-		return nil, 0, errorFromResponse(
-			response.StatusCode, errorBody, response.Header.Get("X-Request-ID"), retryAfter)
+		if !retry {
+			return answer{}, failure
+		}
+		if rateLimited && c.totalTimeout <= 0 {
+			deadline = deadline.Add(wait)
+		}
+		end := deadline
+		if callerEnd, ok := ctx.Deadline(); ok && callerEnd.Before(end) {
+			end = callerEnd
+		}
+		if time.Until(end)-wait < shortestTry {
+			return answer{}, failure
+		}
+		if err := c.sleep(ctx, wait); err != nil {
+			return answer{}, err
+		}
+	}
+}
+
+// try sends the request once and reads the whole answer within the limit. It
+// reports whether a failed request certainly never went out.
+func (c *Client) try(
+	ctx context.Context,
+	limit time.Duration,
+	method, endpoint string,
+	header http.Header,
+	payload []byte,
+	again repeat,
+) (status int, responseHeader http.Header, body []byte, neverSent bool, err error) {
+	ctx, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+	trace := &connectionTrace{}
+
+	var reader io.Reader
+	if payload != nil {
+		reader = bytes.NewReader(payload)
+	}
+	request, err := http.NewRequestWithContext(trace.context(ctx), method, endpoint, reader)
+	if err != nil {
+		return 0, nil, nil, false, fmt.Errorf("building request: %w", err)
+	}
+	request.Header = header.Clone()
+	if again == repeatOnce {
+		sendOnce(request)
 	}
 
-	if lastErr != nil {
-		return nil, 0, lastErr
+	response, err := c.httpClient.Do(request)
+	if err != nil {
+		return 0, nil, nil, trace.neverSent(), err
 	}
-	return nil, 0, &ConnectionError{Op: method + " " + path, Err: errors.New("no attempts made")}
+	defer response.Body.Close()
+	body, err = io.ReadAll(response.Body)
+	// A cut error answer still has its status, which says more than the cut
+	// does, so only a cut success counts as a failed connection.
+	if err != nil && response.StatusCode < 400 {
+		return 0, nil, nil, false, err
+	}
+	return response.StatusCode, response.Header, body, false, nil
 }
 
 func (c *Client) get(ctx context.Context, path string, query url.Values) (map[string]any, error) {
@@ -405,13 +509,23 @@ func (c *Client) post(ctx context.Context, path string, body any, idempotencyKey
 func (c *Client) postHeaderReplay(
 	ctx context.Context, path string, body any, idempotencyKey string,
 ) (map[string]any, error) {
-	return c.do(ctx, http.MethodPost, path, nil, body, idempotencyKey, true)
+	return c.mutationHeaderReplay(ctx, http.MethodPost, path, body, idempotencyKey)
 }
 
 func (c *Client) mutationHeaderReplay(
 	ctx context.Context, method, path string, body any, idempotencyKey string,
 ) (map[string]any, error) {
-	return c.do(ctx, method, path, nil, body, idempotencyKey, true)
+	decoded, _, err := c.do(ctx, method, path, nil, body, idempotencyKey, repeatReplay)
+	return decoded, err
+}
+
+// postSafeToRepeat sends a mutation whose body names what it does, so the API
+// does it once however often it arrives. It reports whether the request was
+// sent more than once: the answer may then be about the earlier try.
+func (c *Client) postSafeToRepeat(
+	ctx context.Context, path string, body any, idempotencyKey string,
+) (map[string]any, bool, error) {
+	return c.do(ctx, http.MethodPost, path, nil, body, idempotencyKey, repeatSafe)
 }
 
 func (c *Client) put(ctx context.Context, path string, body any) (map[string]any, error) {
@@ -443,17 +557,6 @@ func (c *Client) deleteQuery(
 	return c.Do(ctx, http.MethodDelete, path, query, nil, "")
 }
 
-// isRetryable reports whether a status is worth another attempt.
-//
-// 429 and 5xx are transient by definition. A 4xx is the API saying the request
-// itself is wrong; retrying only burns rate-limit budget and delays the error
-// the caller needs to see.
-func isRetryable(status int) bool {
-	return status == http.StatusTooManyRequests ||
-		status == http.StatusRequestTimeout ||
-		(status >= 500 && status < 600)
-}
-
 // sendOnce stops net/http from sending a request again on its own.
 //
 // When a kept connection turns out to be closed, http.Transport repeats a
@@ -469,48 +572,6 @@ func sendOnce(request *http.Request) {
 		request.Body = io.NopCloser(bytes.NewReader(nil))
 	}
 	request.GetBody = nil
-}
-
-// jitter returns exponential delay with full jitter, so a fleet of workers
-// limited at the same moment does not retry in lockstep and re-limit itself.
-func jitter(attempt int) time.Duration {
-	ceiling := math.Min(8, 0.25*math.Pow(2, float64(attempt)))
-	return time.Duration(rand.Float64() * ceiling * float64(time.Second))
-}
-
-// retryDelay says how long to wait before the next attempt. It reports false
-// when the server asked for more than the client waits: an earlier attempt
-// could not succeed. A negative retryAfter means the server did not say.
-func retryDelay(status, attempt int, retryAfter float64) (time.Duration, bool) {
-	longest := float64(maxUnavailableWait)
-	if status == http.StatusTooManyRequests {
-		longest = maxRateLimitWait
-	}
-	switch {
-	case retryAfter > longest:
-		return 0, false
-	case retryAfter >= 0:
-		return time.Duration(retryAfter * float64(time.Second)), true
-	case status == http.StatusTooManyRequests:
-		return time.Second, true
-	default:
-		return jitter(attempt), true
-	}
-}
-
-// sleepCtx waits, but gives up immediately if the caller cancels.
-func sleepCtx(ctx context.Context, d time.Duration) error {
-	if d <= 0 {
-		return nil
-	}
-	timer := time.NewTimer(d)
-	defer timer.Stop()
-	select {
-	case <-timer.C:
-		return nil
-	case <-ctx.Done():
-		return &ConnectionError{Op: "waiting to retry", Err: ctx.Err()}
-	}
 }
 
 // parseRetryAfter returns the seconds the server asked for, or -1 when it did

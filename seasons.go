@@ -162,6 +162,9 @@ type SeasonHolderImportRow struct {
 	// HolderEmail and HolderName are where the holder's renewal emails go.
 	HolderEmail *string `json:"holderEmail,omitempty"`
 	HolderName  *string `json:"holderName,omitempty"`
+	// Guests is the number of guests of each table among Labels, by label. A
+	// table sold for a number of guests needs it.
+	Guests map[string]int `json:"guests,omitempty"`
 }
 
 type SeasonHolderImportParams struct {
@@ -445,11 +448,14 @@ func (s *SeasonsService) RetrieveHold(
 	return s.client.get(ctx, seasonPath(seasonKey, "/holds/"+escape(operationID)), nil)
 }
 
+// BookHold books a held season seat after your payment. bookActionID names the
+// booking, so the SDK sends it again after a lost answer: it is made once.
 func (s *SeasonsService) BookHold(
 	ctx context.Context, seasonKey, operationID, bookActionID, bookingRef string,
 ) (map[string]any, error) {
-	return s.client.post(ctx, seasonPath(seasonKey, "/holds/"+escape(operationID)+"/book"),
+	booking, _, err := s.client.postSafeToRepeat(ctx, seasonPath(seasonKey, "/holds/"+escape(operationID)+"/book"),
 		params("bookActionId", bookActionID, "bookingRef", bookingRef), "")
+	return booking, err
 }
 
 func (s *SeasonsService) RetrieveBooking(
@@ -458,16 +464,19 @@ func (s *SeasonsService) RetrieveBooking(
 	return s.client.get(ctx, seasonPath(seasonKey, "/bookings/"+escape(actionID)), nil)
 }
 
+// CancelBooking cancels a season booking. CancelActionID names the cancel, so
+// the SDK sends it again after a lost answer.
 func (s *SeasonsService) CancelBooking(
 	ctx context.Context, seasonKey, actionID string, p SeasonCancelBookingParams,
 ) (map[string]any, error) {
-	return s.client.post(ctx, seasonPath(seasonKey, "/bookings/"+escape(actionID)+"/cancel"),
+	booking, _, err := s.client.postSafeToRepeat(ctx, seasonPath(seasonKey, "/bookings/"+escape(actionID)+"/cancel"),
 		params(
 			"cancelActionId", p.CancelActionID,
 			"bookingRef", p.BookingRef,
 			"planActivationId", p.PlanActivationID,
 			"rightDisposition", p.RightDisposition,
 		), "")
+	return booking, err
 }
 
 func (s *SeasonsService) ValidateBuyerRehearsal(
@@ -547,16 +556,19 @@ func (s *SeasonsService) InspectRenewalOffer(
 	return s.client.get(ctx, seasonPath(seasonKey, "/renewal-offers/"+escape(offerID)+"/inspect"), nil)
 }
 
+// CommitRenewalOffer renews after your own payment. commitActionID names the
+// renewal, so the SDK sends it again after a lost answer: it is made once.
 func (s *SeasonsService) CommitRenewalOffer(
 	ctx context.Context, seasonKey, offerID, commitActionID, orderRef, bookingRef, planActivationID string,
 ) (map[string]any, error) {
-	return s.client.post(ctx, seasonPath(seasonKey, "/renewal-offers/"+escape(offerID)+"/commit"),
+	offer, _, err := s.client.postSafeToRepeat(ctx, seasonPath(seasonKey, "/renewal-offers/"+escape(offerID)+"/commit"),
 		params(
 			"commitActionId", commitActionID,
 			"orderRef", orderRef,
 			"bookingRef", bookingRef,
 			"planActivationId", planActivationID,
 		), "")
+	return offer, err
 }
 
 // DeclineRenewalOffer declines an offer and releases its seats at once. Pass
@@ -775,6 +787,26 @@ type SeasonPackagePricesParams struct {
 	Prices []SeasonPackagePrice
 	// Currency is a three-letter code. Empty leaves it out.
 	Currency       string
+	IdempotencyKey string
+}
+
+// SeasonStandingArea is one standing area a Season sells.
+type SeasonStandingArea struct {
+	// AreaID is the area's id on the floor plan, from ListStandingAreas.
+	AreaID string `json:"areaId"`
+	// MaxPlaces is the most places the Season may sell here. Zero sets no limit.
+	MaxPlaces int `json:"maxPlaces,omitempty"`
+}
+
+// SeasonStandingAreasParams replaces the standing areas a Season sells.
+type SeasonStandingAreasParams struct {
+	Areas          []SeasonStandingArea
+	IdempotencyKey string
+}
+
+// SeasonTablesParams replaces the categories whose whole tables a Season sells.
+type SeasonTablesParams struct {
+	CategoryKeys   []string
 	IdempotencyKey string
 }
 
@@ -1046,6 +1078,48 @@ func (s *SeasonsService) ReplacePackagePrices(
 		params("prices", prices, "currency", stringOrNil(p.Currency)), p.IdempotencyKey)
 }
 
+// ListStandingAreas lists the floor plan's standing areas and which of them the
+// Season sells.
+func (s *SeasonsService) ListStandingAreas(ctx context.Context, seasonKey string) (map[string]any, error) {
+	return s.client.get(ctx, seasonPath(seasonKey, "/standing-areas"), nil)
+}
+
+// ReplaceStandingAreas chooses the standing areas a Season sells. An area left
+// out stops selling for the Season; places already sold stay sold. It is retried
+// safely with one Idempotency-Key.
+func (s *SeasonsService) ReplaceStandingAreas(
+	ctx context.Context, seasonKey string, p SeasonStandingAreasParams,
+) (map[string]any, error) {
+	areas := p.Areas
+	if areas == nil {
+		// areas is required on the wire; an empty list sells none.
+		areas = []SeasonStandingArea{}
+	}
+	return s.client.mutationHeaderReplay(ctx, http.MethodPut,
+		seasonPath(seasonKey, "/standing-areas"), params("areas", areas), p.IdempotencyKey)
+}
+
+// ListTables lists the floor plan's whole tables by category and which of them
+// the Season sells.
+func (s *SeasonsService) ListTables(ctx context.Context, seasonKey string) (map[string]any, error) {
+	return s.client.get(ctx, seasonPath(seasonKey, "/tables"), nil)
+}
+
+// ReplaceTables chooses the categories whose whole tables a Season sells. No
+// category keeps every whole table for single tickets. It is retried safely with
+// one Idempotency-Key.
+func (s *SeasonsService) ReplaceTables(
+	ctx context.Context, seasonKey string, p SeasonTablesParams,
+) (map[string]any, error) {
+	categories := p.CategoryKeys
+	if categories == nil {
+		// categoryKeys is required on the wire; an empty list sells none.
+		categories = []string{}
+	}
+	return s.client.mutationHeaderReplay(ctx, http.MethodPut,
+		seasonPath(seasonKey, "/tables"), params("categoryKeys", categories), p.IdempotencyKey)
+}
+
 // ListPrices lists every package price table for the Season.
 func (s *SeasonsService) ListPrices(ctx context.Context, seasonKey string) (map[string]any, error) {
 	return s.client.get(ctx, seasonPath(seasonKey, "/prices"), nil)
@@ -1088,9 +1162,10 @@ func (s *SeasonsService) DeletePlanPerformance(
 	if notify != nil {
 		query.Set("notifyCustomers", strconv.FormatBool(*notify))
 	}
-	return s.client.do(ctx, http.MethodDelete,
+	changed, _, err := s.client.do(ctx, http.MethodDelete,
 		seasonPath(seasonKey, "/plans/"+escape(planKey)+"/performances/"+escape(eventKey)),
-		query, nil, idempotencyKey, true)
+		query, nil, idempotencyKey, repeatReplay)
+	return changed, err
 }
 
 func notifyCustomers(method string, options []SeasonPlanPerformanceOptions) (*bool, error) {

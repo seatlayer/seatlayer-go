@@ -52,7 +52,7 @@ func addedOptionCases() []operationCase {
 			})
 		}, want: "PATCH /v1/events/ev_1/discount-codes/code_1",
 			body: `{"ticketTypes":null,"minTickets":null,"oncePerCustomer":false}`},
-		{group: "inventory", name: "HoldBestAvailable", call: func(ctx context.Context, c *Client) (any, error) {
+		{group: "inventory", name: "HoldBestAvailable", safe: true, call: func(ctx context.Context, c *Client) (any, error) {
 			return c.Inventory.HoldBestAvailable(ctx, "ev_1", BestAvailableParams{
 				Qty:           2,
 				NearLabels:    []string{"A-1"},
@@ -71,7 +71,7 @@ func addedOptionCases() []operationCase {
 			})
 		}, want: "POST /v1/events/ev_1/best-available-book",
 			body: `{"qty":2,"bookingRef":"order-1","nearLabels":["A-1"],"preferAisle":true,"accessibility":["wheelchair"]}`},
-		{group: "inventory", name: "Book", call: func(ctx context.Context, c *Client) (any, error) {
+		{group: "inventory", name: "Book", safe: true, call: func(ctx context.Context, c *Client) (any, error) {
 			return c.Inventory.Book(ctx, "ev_1", BookParams{
 				Labels:     []string{"A-1", "A-2"},
 				BookingRef: "order-1",

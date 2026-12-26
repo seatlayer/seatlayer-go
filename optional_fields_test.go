@@ -17,6 +17,14 @@ func TestUnsetOptionalPointersStayOffTheWire(t *testing.T) {
 				WorkspaceID: "ws_1", ChartID: "ch_1", AllowedOrigin: "https://example.com",
 			})
 		}, `{"workspaceId":"ws_1","chartId":"ch_1","allowedOrigin":"https://example.com"}`},
+		{"CreateDesignerSessionByYourOwnIDs", func(ctx context.Context, c *Client) (any, error) {
+			return c.Sessions.CreateDesignerSession(ctx, DesignerSessionParams{
+				Workspace:     &DesignerOwnID{ExternalRef: "club_42", Name: "City Rovers"},
+				Chart:         &DesignerOwnID{ExternalRef: "main-ground"},
+				Person:        &DesignerPerson{ExternalRef: "user_42"},
+				AllowedOrigin: "https://example.com",
+			})
+		}, `{"workspace":{"externalRef":"club_42","name":"City Rovers"},"chart":{"externalRef":"main-ground"},"person":{"externalRef":"user_42"},"allowedOrigin":"https://example.com"}`},
 		{"UpdateWebhook", func(ctx context.Context, c *Client) (any, error) {
 			return c.Webhooks.Update(ctx, "wh_1", WebhookUpdateParams{URL: "https://example.com/hook"})
 		}, `{"url":"https://example.com/hook"}`},

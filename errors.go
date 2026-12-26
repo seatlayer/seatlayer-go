@@ -25,6 +25,9 @@ type APIError struct {
 	Body map[string]any
 	// RequestID comes from X-Request-ID. Quote it in support requests.
 	RequestID string
+	// IdempotencyKey is the key the call was sent with, when the API replays it.
+	// Send the same call with this key to finish it later: it never happens twice.
+	IdempotencyKey string
 }
 
 func (e *APIError) Error() string {
@@ -91,6 +94,10 @@ type RateLimitError struct {
 type ConnectionError struct {
 	Op  string
 	Err error
+	// IdempotencyKey is the key the call was sent with, when the API replays it.
+	// The change may have been made. Send the same call with this key to find out:
+	// it never happens twice.
+	IdempotencyKey string
 }
 
 func (e *ConnectionError) Error() string {
@@ -101,13 +108,18 @@ func (e *ConnectionError) Error() string {
 // for context.DeadlineExceeded or a net error.
 func (e *ConnectionError) Unwrap() error { return e.Err }
 
-func errorFromResponse(status int, body map[string]any, requestID string, retryAfter float64) error {
+// errorFromResponse maps an error answer to its type. A negative retryAfter
+// means the API did not say.
+func errorFromResponse(
+	status int, body map[string]any, requestID string, retryAfter float64, idempotencyKey string,
+) error {
 	base := APIError{
-		Status:    status,
-		Code:      firstString(body["code"], body["error"], "unknown_error"),
-		Message:   stringOr(body["message"], ""),
-		Body:      body,
-		RequestID: requestID,
+		Status:         status,
+		Code:           firstString(body["code"], body["error"], "unknown_error"),
+		Message:        stringOr(body["message"], ""),
+		Body:           body,
+		RequestID:      requestID,
+		IdempotencyKey: idempotencyKey,
 	}
 
 	switch {
@@ -120,6 +132,9 @@ func errorFromResponse(status int, body map[string]any, requestID string, retryA
 	case status == 422:
 		return &ValidationError{base}
 	case status == 429:
+		if retryAfter < 0 {
+			retryAfter = 1
+		}
 		return &RateLimitError{APIError: base, RetryAfter: retryAfter}
 	default:
 		return &base

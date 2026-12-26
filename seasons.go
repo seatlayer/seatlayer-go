@@ -130,8 +130,13 @@ type SeasonDuplicateToLiveParams struct {
 }
 
 type SeasonBuyerAccessSessionParams struct {
-	AllowedOrigin    string
-	IncludePublic    bool
+	AllowedOrigin string
+	// IncludePublic may be false only beside ChannelIDs: the buyer then sees those
+	// channels' seats alone.
+	IncludePublic bool
+	// ChannelIDs names the Season channels this buyer may take seats from, up to
+	// 20. Each must have the access intent "server".
+	ChannelIDs       []string
 	ExpiresInSeconds int
 	MaxQuantity      NullableField[int]
 	BuyerRef         NullableField[string]
@@ -423,6 +428,9 @@ func (s *SeasonsService) CreateBuyerAccessSession(
 		fieldRequestValue("buyerEmail", p.BuyerEmail),
 		fieldRequestValue("buyerName", p.BuyerName),
 	)
+	if len(p.ChannelIDs) > 0 {
+		body["channelIds"] = p.ChannelIDs
+	}
 	return s.client.post(ctx, seasonPath(seasonKey, "/buyer-access-sessions"), body, "")
 }
 
@@ -810,6 +818,43 @@ type SeasonTablesParams struct {
 	IdempotencyKey string
 }
 
+// SeasonChannelCreateParams creates a Season sales channel.
+type SeasonChannelCreateParams struct {
+	Name string
+	// AccessIntent says who sells the seats: "hosted_link" a private link,
+	// "internal" your own staff, "server" your own website or app, "none" (the
+	// default) nobody for now.
+	AccessIntent string
+	// ReleaseAt is when its free seats go back to Public sale by themselves, in
+	// epoch milliseconds. Zero keeps them until you give them back.
+	ReleaseAt      int64
+	IdempotencyKey string
+}
+
+// SeasonChannelUpdateParams changes a Season channel. Empty fields stay as they
+// are.
+type SeasonChannelUpdateParams struct {
+	Name         string
+	AccessIntent string
+	// ReleaseAt moves the time its free seats go back; FieldNull removes it.
+	ReleaseAt NullableField[int64]
+}
+
+// SeasonAccessLinkCreateParams configures a private link to a Season channel.
+type SeasonAccessLinkCreateParams struct {
+	// Label is a name only you see.
+	Label string
+	// IncludePublic lets the link's buyers take Public sale seats too.
+	IncludePublic *bool
+	// ExpiresAt is when it stops opening, in epoch milliseconds.
+	ExpiresAt      int64
+	MaxRedemptions int
+	// MaxQuantity is the most season tickets for one buyer.
+	MaxQuantity       int
+	SessionTTLSeconds int
+	Reason            string
+}
+
 // SeasonMarkPastParams marks a Season performance as past.
 type SeasonMarkPastParams struct {
 	Force          bool
@@ -1118,6 +1163,115 @@ func (s *SeasonsService) ReplaceTables(
 	}
 	return s.client.mutationHeaderReplay(ctx, http.MethodPut,
 		seasonPath(seasonKey, "/tables"), params("categoryKeys", categories), p.IdempotencyKey)
+}
+
+// ListChannels lists the Season's sales channels, with what each keeps, sold and
+// earned.
+func (s *SeasonsService) ListChannels(
+	ctx context.Context, seasonKey string,
+) (map[string]any, error) {
+	return s.client.get(ctx, seasonPath(seasonKey, "/channels"), nil)
+}
+
+// CreateChannel creates a Season sales channel: the same seats kept on every date.
+// It is retried safely with one Idempotency-Key.
+func (s *SeasonsService) CreateChannel(
+	ctx context.Context, seasonKey string, p SeasonChannelCreateParams,
+) (map[string]any, error) {
+	body := params(
+		"name", p.Name,
+		"accessIntent", stringOrNil(p.AccessIntent),
+		"releaseAt", int64OrNil(p.ReleaseAt),
+	)
+	return s.client.postHeaderReplay(ctx, seasonPath(seasonKey, "/channels"), body, p.IdempotencyKey)
+}
+
+// UpdateChannel changes a Season channel.
+func (s *SeasonsService) UpdateChannel(
+	ctx context.Context, seasonKey, channelID string, p SeasonChannelUpdateParams,
+) (map[string]any, error) {
+	body := params("name", stringOrNil(p.Name), "accessIntent", stringOrNil(p.AccessIntent))
+	nullableFields(body, fieldRequestValue("releaseAt", p.ReleaseAt))
+	return s.client.patch(ctx, seasonChannelPath(seasonKey, channelID, ""), body)
+}
+
+// ListChannelSeats lists the seat labels of each channel. Seats on Public sale
+// are not in it.
+func (s *SeasonsService) ListChannelSeats(
+	ctx context.Context, seasonKey string,
+) (map[string]any, error) {
+	return s.client.get(ctx, seasonPath(seasonKey, "/channels/seats"), nil)
+}
+
+// UpdateChannelAssignments gives seats to a channel on every date, up to 5,000 a
+// call. An empty channelID gives them back to Public sale. "refused" in the answer
+// names each seat that stayed where it was.
+func (s *SeasonsService) UpdateChannelAssignments(
+	ctx context.Context, seasonKey, channelID string, labels []string,
+) (map[string]any, error) {
+	body := map[string]any{"channelId": stringOrNil(channelID), "labels": labels}
+	return s.client.post(ctx, seasonPath(seasonKey, "/channels/assignments"), body, "")
+}
+
+// GiveBackChannelSeats gives a channel's free seats back to Public sale on every
+// date now. The channel stays.
+func (s *SeasonsService) GiveBackChannelSeats(
+	ctx context.Context, seasonKey, channelID string,
+) (map[string]any, error) {
+	return s.client.post(ctx, seasonChannelPath(seasonKey, channelID, "/give-back"), nil, "")
+}
+
+// ArchiveChannel ends a channel: its private links stop at once and its free seats
+// go back to Public sale.
+func (s *SeasonsService) ArchiveChannel(
+	ctx context.Context, seasonKey, channelID string,
+) (map[string]any, error) {
+	return s.client.post(ctx, seasonChannelPath(seasonKey, channelID, "/archive"), nil, "")
+}
+
+// CreateAccessLink creates a private link that sells the channel's seats. Its URL
+// is revealed once, so store it at once. The call is sent once.
+func (s *SeasonsService) CreateAccessLink(
+	ctx context.Context, seasonKey, channelID string, p SeasonAccessLinkCreateParams,
+) (AccessLinkReveal, error) {
+	body := params(
+		"label", stringOrNil(p.Label),
+		"includePublic", pointerOrNil(p.IncludePublic),
+		"expiresAt", int64OrNil(p.ExpiresAt),
+		"maxRedemptions", intOrNil(p.MaxRedemptions),
+		"maxQuantity", intOrNil(p.MaxQuantity),
+		"sessionTtlSeconds", intOrNil(p.SessionTTLSeconds),
+		"reason", stringOrNil(p.Reason),
+	)
+	response, err := s.client.post(ctx, seasonChannelPath(seasonKey, channelID, "/access-links"), body, "")
+	if err != nil {
+		return AccessLinkReveal{}, err
+	}
+	return decodeResponse[AccessLinkReveal](response)
+}
+
+// ListAccessLinks lists a channel's private links, never the address itself.
+func (s *SeasonsService) ListAccessLinks(
+	ctx context.Context, seasonKey, channelID string,
+) (map[string]any, error) {
+	return s.client.get(ctx, seasonChannelPath(seasonKey, channelID, "/access-links"), nil)
+}
+
+// RevokeAccessLink turns a private link off. endActiveSessions also ends the
+// visits of buyers who opened it before.
+func (s *SeasonsService) RevokeAccessLink(
+	ctx context.Context, seasonKey, channelID, linkID string, endActiveSessions bool,
+) (map[string]any, error) {
+	query := url.Values{}
+	if endActiveSessions {
+		query.Set("endActiveSessions", "1")
+	}
+	return s.client.deleteQuery(ctx,
+		seasonChannelPath(seasonKey, channelID, "/access-links/"+escape(linkID)), query)
+}
+
+func seasonChannelPath(seasonKey, channelID, suffix string) string {
+	return seasonPath(seasonKey, "/channels/"+escape(channelID)+suffix)
 }
 
 // ListPrices lists every package price table for the Season.

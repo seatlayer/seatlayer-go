@@ -65,7 +65,7 @@ const (
 
 	// Version is this module's release; the User-Agent carries it so the API can
 	// tell SDK versions apart.
-	Version = "0.13.0"
+	Version = "0.14.0"
 
 	userAgent = "seatlayer-go/" + Version
 

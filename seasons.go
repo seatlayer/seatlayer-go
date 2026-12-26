@@ -162,6 +162,9 @@ type SeasonHolderImportRow struct {
 	// HolderEmail and HolderName are where the holder's renewal emails go.
 	HolderEmail *string `json:"holderEmail,omitempty"`
 	HolderName  *string `json:"holderName,omitempty"`
+	// Guests is the number of guests of each table among Labels, by label. A
+	// table sold for a number of guests needs it.
+	Guests map[string]int `json:"guests,omitempty"`
 }
 
 type SeasonHolderImportParams struct {
@@ -801,6 +804,12 @@ type SeasonStandingAreasParams struct {
 	IdempotencyKey string
 }
 
+// SeasonTablesParams replaces the categories whose whole tables a Season sells.
+type SeasonTablesParams struct {
+	CategoryKeys   []string
+	IdempotencyKey string
+}
+
 // SeasonMarkPastParams marks a Season performance as past.
 type SeasonMarkPastParams struct {
 	Force          bool
@@ -1088,6 +1097,27 @@ func (s *SeasonsService) ReplaceStandingAreas(
 	}
 	return s.client.mutationHeaderReplay(ctx, http.MethodPut,
 		seasonPath(seasonKey, "/standing-areas"), params("areas", areas), p.IdempotencyKey)
+}
+
+// ListTables lists the floor plan's whole tables by category and which of them
+// the Season sells.
+func (s *SeasonsService) ListTables(ctx context.Context, seasonKey string) (map[string]any, error) {
+	return s.client.get(ctx, seasonPath(seasonKey, "/tables"), nil)
+}
+
+// ReplaceTables chooses the categories whose whole tables a Season sells. No
+// category keeps every whole table for single tickets. It is retried safely with
+// one Idempotency-Key.
+func (s *SeasonsService) ReplaceTables(
+	ctx context.Context, seasonKey string, p SeasonTablesParams,
+) (map[string]any, error) {
+	categories := p.CategoryKeys
+	if categories == nil {
+		// categoryKeys is required on the wire; an empty list sells none.
+		categories = []string{}
+	}
+	return s.client.mutationHeaderReplay(ctx, http.MethodPut,
+		seasonPath(seasonKey, "/tables"), params("categoryKeys", categories), p.IdempotencyKey)
 }
 
 // ListPrices lists every package price table for the Season.

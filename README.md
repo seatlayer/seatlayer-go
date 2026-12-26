@@ -119,7 +119,7 @@ treated as a transient fault to back off through.
 
 ## Season tickets (Fixed Renewable Seasons)
 
-`client.Seasons` has all 92 season operations: seasons and their packages, dates and package prices
+`client.Seasons` has all 94 season operations: seasons and their packages, dates and package prices
 (per price type, with the `SeasonPriceType…` constants), sales windows, checkout tests, buyer
 sessions and booking, holder imports and the holder list, season orders, renewals (offers, quotes,
 intents, checkouts and hosted renewal links), date changes and cancellations, season seats, bulk
@@ -551,7 +551,7 @@ past the default total; a total you set yourself is never passed.
 | Call | After a lost answer or a 5xx |
 | --- | --- |
 | Reads | Sent again |
-| The 50 changes with exact header replay (below), refunds among them | Sent again with the same `Idempotency-Key`. While the first try is still running, the SDK waits for its answer |
+| The 51 changes with exact header replay (below), refunds among them | Sent again with the same `Idempotency-Key`. While the first try is still running, the SDK waits for its answer |
 | `Inventory.Hold`, `Inventory.HoldBestAvailable` | Sent again with a key made for that call, so you get the hold the first try made. A hold with `ReplaceHoldID` is sent once |
 | `Inventory.Book`, `Inventory.BoxOfficeBook` | Sent again: one `BookingRef` books each seat once |
 | `Seasons.BookHold`, `PerformanceGroups.BookHold`, `Seasons.CommitRenewalOffer`, `Seasons.CancelBooking` | Sent again: your action id names the booking, the renewal or the cancel, so it is made once |
@@ -563,12 +563,12 @@ refused) and after a 429, because the API did nothing in both cases.
 
 **When every try fails.** You get the last failure: a `*seatlayer.APIError` with the API's `Status`
 and `Code`, or a `*seatlayer.ConnectionError` when there was no usable answer. After a
-`*seatlayer.ConnectionError` or a 5xx the change may still have been made. For the 50 changes the
+`*seatlayer.ConnectionError` or a 5xx the change may still have been made. For the 51 changes the
 error has `IdempotencyKey`: send the same call with that key to finish it. For a booking send the
 same `BookingRef` again, and for a season or run booking the same action id too. For any other
 change, read the state first.
 
-**Exact header replay.** Fifty mutations use it:
+**Exact header replay.** Fifty-one mutations use it:
 `Charts.Create`, `Charts.Copy`, `Templates.InstantiateTemplate`, `Events.Create`,
 `Workspaces.Create`, `PerformanceGroups.Create`, `Seasons.Create`, `Seasons.Update`,
 `Seasons.Delete`, `Seasons.CreatePlan`, `Seasons.UpdatePlan`, `Seasons.DeletePlan`,
@@ -576,15 +576,15 @@ change, read the state first.
 `Seasons.CreateHolderImportFromSeason`, `Seasons.CreateRenewalOffers`, `Seasons.CreateAmendment`,
 `Seasons.CreatePerformances`, `Seasons.AttachPerformances`, `Seasons.DeletePerformance`,
 `Seasons.MarkPerformancePast`, `Seasons.CreateCheckoutTest`, `Seasons.ReplacePackagePrices`,
-`Seasons.ReplaceStandingAreas`, `Seasons.AttachPlanPerformance`, `Seasons.DeletePlanPerformance`,
-`Seasons.RefundOrder`, `Seasons.CancelOrder`, `Seasons.CancelOrderDate`,
-`Seasons.RefundPerformance`, `Seasons.ReleaseLapsedOffers`, `Seasons.CreateRenewalCheckout`,
-`Seasons.SetAsideBlock`, `Seasons.ReleaseBlock`, `Holders.Update`, `Holders.CreateTransfer`,
-`Holders.CreateReturn`, `Holders.CreateRenewalCheckout`, `Orders.RefundEventOrder`,
-`Orders.CancelEventOrder`, `EventSeries.Create`, `EventSeries.AddDates`, `EventSeries.Update`,
-`Events.Copy`, `Guests.Add`, `Guests.Import`, `Guests.SendLinks`, `Guests.Remind`, and
-`Guests.GiveToPartner`. The SDK generates one `Idempotency-Key`, or uses yours, and reuses it for
-every attempt.
+`Seasons.ReplaceStandingAreas`, `Seasons.ReplaceTables`, `Seasons.AttachPlanPerformance`,
+`Seasons.DeletePlanPerformance`, `Seasons.RefundOrder`, `Seasons.CancelOrder`,
+`Seasons.CancelOrderDate`, `Seasons.RefundPerformance`, `Seasons.ReleaseLapsedOffers`,
+`Seasons.CreateRenewalCheckout`, `Seasons.SetAsideBlock`, `Seasons.ReleaseBlock`, `Holders.Update`,
+`Holders.CreateTransfer`, `Holders.CreateReturn`, `Holders.CreateRenewalCheckout`,
+`Orders.RefundEventOrder`, `Orders.CancelEventOrder`, `EventSeries.Create`, `EventSeries.AddDates`,
+`EventSeries.Update`, `Events.Copy`, `Guests.Add`, `Guests.Import`, `Guests.SendLinks`,
+`Guests.Remind`, and `Guests.GiveToPartner`. The SDK generates one `Idempotency-Key`, or uses yours,
+and reuses it for every attempt.
 
 ```go
 client.Events.Create(ctx, seatlayer.EventCreateParams{
@@ -637,7 +637,7 @@ return the CSV text as a `string`.
 | `Webhooks` | `List` `Create` `Update` `Delete` `ListDeliveries` `SendTest` `RotateSecret` `ReplayDelivery` |
 | `Workspaces` | `List` `Create` `Retrieve` `Update` `UpdateWithParams` |
 | `PerformanceGroups` | `List` `Create` `Retrieve` `Delete` `Activate` `Close` `RetrieveLifecycle` `CreateBuyerAccessSession` `ListBuyerAccessSessions` `RevokeBuyerAccessSession` `RetrieveHold` `BookHold` `RetrieveBooking` `Update` |
-| `Seasons` | 92 operations for catalogue and Plan lifecycle, performances, package prices, standing areas, publishing, checkout tests, sales windows, buyer access and booking, holder imports and the holder list, Season orders, renewals, hosted renewals and renewal checkouts, occurrence amendments and inventory returns, bulk refunds, lapsed-offer releases and their jobs, reports and CSV exports, audit, outbox, and support export |
+| `Seasons` | 94 operations for catalogue and Plan lifecycle, performances, package prices, standing areas, whole tables, publishing, checkout tests, sales windows, buyer access and booking, holder imports and the holder list, Season orders, renewals, hosted renewals and renewal checkouts, occurrence amendments and inventory returns, bulk refunds, lapsed-offer releases and their jobs, reports and CSV exports, audit, outbox, and support export |
 
 The client itself has `Me`, which checks the key and reads what it belongs to, and `Ready`.
 
@@ -693,7 +693,7 @@ PayPal and Square, straight into your own account.
 
 ### How do I sell season tickets and renewals through an API?
 
-The season API is in this SDK: `client.Seasons` has all 92 season operations. You create a season
+The season API is in this SDK: `client.Seasons` has all 94 season operations. You create a season
 from its dates with `Seasons.Create`, the buyer chooses one seat in the browser `SeasonPicker` and
 the season hold takes it on every date at once, and your server books it with `Seasons.BookHold`;
 for the next season, `Seasons.CreateRenewalOffers` offers each holder the same seat.

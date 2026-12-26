@@ -63,6 +63,12 @@ type DesignerOwnID struct {
 	Name string `json:"name,omitempty"`
 }
 
+// DesignerPerson says who a session is for, by your own id, never a name or an
+// email address.
+type DesignerPerson struct {
+	ExternalRef string `json:"externalRef"`
+}
+
 // DesignerSessionParams scopes an embedded-Designer token.
 type DesignerSessionParams struct {
 	// WorkspaceID is SeatLayer's id of the workspace. Set this or Workspace.
@@ -74,6 +80,8 @@ type DesignerSessionParams struct {
 	// Chart names the chart by your own id, in the workspace.
 	Chart         *DesignerOwnID
 	AllowedOrigin string
+	// Person says who the session is for. Copilot shows only with it.
+	Person *DesignerPerson
 	// Authority is "read-only", "edit", or "publish".
 	Authority string
 	// CanPublish is the legacy authority flag; when supplied it must agree with
@@ -100,6 +108,7 @@ func (s *SessionsService) CreateDesignerSession(
 		"workspace", pointerOrNil(p.Workspace),
 		"chartId", stringOrNil(p.ChartID),
 		"chart", pointerOrNil(p.Chart),
+		"person", pointerOrNil(p.Person),
 		"allowedOrigin", p.AllowedOrigin,
 		"authority", stringOrNil(p.Authority),
 		"canPublish", pointerOrNil(p.CanPublish),

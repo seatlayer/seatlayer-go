@@ -114,6 +114,12 @@ func newOperationCases() []operationCase {
 			})
 		}, want: "PUT " + seasonBase + "/standing-areas",
 			body: `{"areas":[{"areaId":"north","maxPlaces":250},{"areaId":"south"}]}`, replay: true},
+		{group: "seasons", name: "ListTables", call: func(ctx context.Context, c *Client) (any, error) {
+			return c.Seasons.ListTables(ctx, season)
+		}, want: "GET " + seasonBase + "/tables"},
+		{group: "seasons", name: "ReplaceTables", call: func(ctx context.Context, c *Client) (any, error) {
+			return c.Seasons.ReplaceTables(ctx, season, SeasonTablesParams{CategoryKeys: []string{"club_tables"}})
+		}, want: "PUT " + seasonBase + "/tables", body: `{"categoryKeys":["club_tables"]}`, replay: true},
 		{group: "seasons", name: "ListPrices", call: func(ctx context.Context, c *Client) (any, error) {
 			return c.Seasons.ListPrices(ctx, season)
 		}, want: "GET " + seasonBase + "/prices"},
@@ -495,9 +501,9 @@ func TestSeason2aOperationsCoverTheSpec(t *testing.T) {
 	for _, tc := range newOperationCases() {
 		counts[tc.group]++
 	}
-	want := map[string]int{"seasons": 44, "holders": 14, "orders": 9, "eventSales": 14, "eventSeries": 5}
+	want := map[string]int{"seasons": 46, "holders": 14, "orders": 9, "eventSales": 14, "eventSeries": 5}
 	if !reflect.DeepEqual(counts, want) {
-		t.Fatalf("operation cases per group = %v, want %v (86 in all)", counts, want)
+		t.Fatalf("operation cases per group = %v, want %v (88 in all)", counts, want)
 	}
 }
 

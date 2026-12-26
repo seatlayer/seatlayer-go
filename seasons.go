@@ -445,11 +445,14 @@ func (s *SeasonsService) RetrieveHold(
 	return s.client.get(ctx, seasonPath(seasonKey, "/holds/"+escape(operationID)), nil)
 }
 
+// BookHold books a held season seat after your payment. bookActionID names the
+// booking, so the SDK sends it again after a lost answer: it is made once.
 func (s *SeasonsService) BookHold(
 	ctx context.Context, seasonKey, operationID, bookActionID, bookingRef string,
 ) (map[string]any, error) {
-	return s.client.post(ctx, seasonPath(seasonKey, "/holds/"+escape(operationID)+"/book"),
+	booking, _, err := s.client.postSafeToRepeat(ctx, seasonPath(seasonKey, "/holds/"+escape(operationID)+"/book"),
 		params("bookActionId", bookActionID, "bookingRef", bookingRef), "")
+	return booking, err
 }
 
 func (s *SeasonsService) RetrieveBooking(
@@ -458,16 +461,19 @@ func (s *SeasonsService) RetrieveBooking(
 	return s.client.get(ctx, seasonPath(seasonKey, "/bookings/"+escape(actionID)), nil)
 }
 
+// CancelBooking cancels a season booking. CancelActionID names the cancel, so
+// the SDK sends it again after a lost answer.
 func (s *SeasonsService) CancelBooking(
 	ctx context.Context, seasonKey, actionID string, p SeasonCancelBookingParams,
 ) (map[string]any, error) {
-	return s.client.post(ctx, seasonPath(seasonKey, "/bookings/"+escape(actionID)+"/cancel"),
+	booking, _, err := s.client.postSafeToRepeat(ctx, seasonPath(seasonKey, "/bookings/"+escape(actionID)+"/cancel"),
 		params(
 			"cancelActionId", p.CancelActionID,
 			"bookingRef", p.BookingRef,
 			"planActivationId", p.PlanActivationID,
 			"rightDisposition", p.RightDisposition,
 		), "")
+	return booking, err
 }
 
 func (s *SeasonsService) ValidateBuyerRehearsal(
@@ -547,16 +553,19 @@ func (s *SeasonsService) InspectRenewalOffer(
 	return s.client.get(ctx, seasonPath(seasonKey, "/renewal-offers/"+escape(offerID)+"/inspect"), nil)
 }
 
+// CommitRenewalOffer renews after your own payment. commitActionID names the
+// renewal, so the SDK sends it again after a lost answer: it is made once.
 func (s *SeasonsService) CommitRenewalOffer(
 	ctx context.Context, seasonKey, offerID, commitActionID, orderRef, bookingRef, planActivationID string,
 ) (map[string]any, error) {
-	return s.client.post(ctx, seasonPath(seasonKey, "/renewal-offers/"+escape(offerID)+"/commit"),
+	offer, _, err := s.client.postSafeToRepeat(ctx, seasonPath(seasonKey, "/renewal-offers/"+escape(offerID)+"/commit"),
 		params(
 			"commitActionId", commitActionID,
 			"orderRef", orderRef,
 			"bookingRef", bookingRef,
 			"planActivationId", planActivationID,
 		), "")
+	return offer, err
 }
 
 // DeclineRenewalOffer declines an offer and releases its seats at once. Pass

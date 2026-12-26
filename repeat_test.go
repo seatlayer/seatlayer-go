@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptrace"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -289,6 +290,38 @@ func TestABookingThatALostTryMadeStillNamesItsObjects(t *testing.T) {
 		}
 		if booked, _ := booking["booked"].([]any); len(booked) != want {
 			t.Fatalf("booked = %v, want %d objects", booking["booked"], want)
+		}
+	}
+}
+
+func TestASeasonOrRunBookingGoesOutAgainUnderItsActionID(t *testing.T) {
+	ctx := context.Background()
+	calls := map[string]func(*Client) (map[string]any, error){
+		"season booking": func(c *Client) (map[string]any, error) {
+			return c.Seasons.BookHold(ctx, "sea_1", "sop_1", "book-1", "order-1")
+		},
+		"season cancel": func(c *Client) (map[string]any, error) {
+			return c.Seasons.CancelBooking(ctx, "sea_1", "book-1", SeasonCancelBookingParams{
+				CancelActionID: "cancel-1", BookingRef: "order-1", PlanActivationID: "pa_1", RightDisposition: "release",
+			})
+		},
+		"renewal": func(c *Client) (map[string]any, error) {
+			return c.Seasons.CommitRenewalOffer(ctx, "sea_1", "sro_1", "commit-1", "order-1", "order-1", "pa_1")
+		},
+		"run booking": func(c *Client) (map[string]any, error) {
+			return c.PerformanceGroups.BookHold(ctx, "pg_1", "pgh_1", "book-1", "order-1")
+		},
+	}
+	for name, call := range calls {
+		client, script := scriptedClient(t, []try{
+			lost, {status: 503, body: `{"error":"temporarily_unavailable"}`}, {status: 200, body: `{}`},
+		})
+		if _, err := call(client); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if len(script.sent) != 3 || !reflect.DeepEqual(script.sent[0].body, script.sent[1].body) ||
+			!reflect.DeepEqual(script.sent[0].body, script.sent[2].body) {
+			t.Fatalf("%s: sent %+v, want the same body three times", name, script.sent)
 		}
 	}
 }

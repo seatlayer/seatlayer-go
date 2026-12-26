@@ -552,6 +552,7 @@ past the default total; a total you set yourself is never passed.
 | The 49 changes with exact header replay (below), refunds among them | Sent again with the same `Idempotency-Key`. While the first try is still running, the SDK waits for its answer |
 | `Inventory.Hold`, `Inventory.HoldBestAvailable` | Sent again with a key made for that call, so you get the hold the first try made. A hold with `ReplaceHoldID` is sent once |
 | `Inventory.Book`, `Inventory.BoxOfficeBook` | Sent again: one `BookingRef` books each seat once |
+| `Seasons.BookHold`, `PerformanceGroups.BookHold`, `Seasons.CommitRenewalOffer`, `Seasons.CancelBooking` | Sent again: your action id names the booking, the renewal or the cancel, so it is made once |
 | `Inventory.Release` | Sent again |
 | Every other change, and `Do` with a change | Sent once |
 
@@ -562,7 +563,8 @@ refused) and after a 429, because the API did nothing in both cases.
 and `Code`, or a `*seatlayer.ConnectionError` when there was no usable answer. After a
 `*seatlayer.ConnectionError` or a 5xx the change may still have been made. For the 49 changes the
 error has `IdempotencyKey`: send the same call with that key to finish it. For a booking send the
-same `BookingRef` again. For any other change, read the state first.
+same `BookingRef` again, and for a season or run booking the same action id too. For any other
+change, read the state first.
 
 **Exact header replay.** Forty-nine mutations use it:
 `Charts.Create`, `Charts.Copy`, `Templates.InstantiateTemplate`, `Events.Create`,

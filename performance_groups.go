@@ -216,14 +216,17 @@ func (s *PerformanceGroupsService) RetrieveHold(
 	return s.client.get(ctx, performanceGroupPath(performanceGroupKey, "/holds/"+escape(operationID)), nil)
 }
 
-// BookHold confirms payment on a committed group hold. Keep both IDs stable
-// and poll RetrieveBooking while the returned booking state is book_pending.
+// BookHold confirms payment on a committed group hold. bookActionID names the
+// booking, so the SDK sends it again after a lost answer and it is made once.
+// Keep both IDs for a call of your own later, and poll RetrieveBooking while the
+// returned booking state is book_pending.
 func (s *PerformanceGroupsService) BookHold(
 	ctx context.Context, performanceGroupKey, operationID, bookActionID, bookingRef string,
 ) (map[string]any, error) {
-	return s.client.post(ctx, performanceGroupPath(
+	booking, _, err := s.client.postSafeToRepeat(ctx, performanceGroupPath(
 		performanceGroupKey, "/holds/"+escape(operationID)+"/book"),
 		params("bookActionId", bookActionID, "bookingRef", bookingRef), "")
+	return booking, err
 }
 
 // RetrieveBooking returns a group booking operation, including its terminal outcome.

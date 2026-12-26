@@ -61,6 +61,7 @@ func newTestClient(t *testing.T, responses []stub, options ...Option) (*Client, 
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
+	client.sleep = func(ctx context.Context, _ time.Duration) error { return ctx.Err() }
 	return client, calls
 }
 
@@ -444,36 +445,34 @@ func TestHeaderReplayMutationsRetry429AndReuseIdempotencyKey(t *testing.T) {
 	}
 }
 
-func TestBookingWithCallerKeyRemainsSingleAttempt(t *testing.T) {
-	client, calls := newTestClient(t, []stub{{
-		status: 429, body: `{"error":"rate_limited"}`, headers: map[string]string{"Retry-After": "0"},
-	}})
-
-	_, err := client.Inventory.Book(context.Background(), "ev_1", BookParams{
-		Labels: []string{"A-1"}, BookingRef: "order-42", IdempotencyKey: "request-42",
+func TestBookingGoesOutAgainWithTheCallerKey(t *testing.T) {
+	client, calls := newTestClient(t, []stub{
+		{status: 500, body: `{"error":"internal"}`},
+		{status: 200, body: `{"ok":true,"booked":["A-1"]}`},
 	})
-	var rateLimit *RateLimitError
-	if !errors.As(err, &rateLimit) {
-		t.Fatalf("want *RateLimitError, got %T", err)
+
+	if _, err := client.Inventory.Book(context.Background(), "ev_1", BookParams{
+		Labels: []string{"A-1"}, BookingRef: "order-42", IdempotencyKey: "request-42",
+	}); err != nil {
+		t.Fatal(err)
 	}
-	if len(*calls) != 1 {
-		t.Fatalf("booking must remain single-attempt, got %d attempts", len(*calls))
-	}
-	if got := call(t, calls, 0).header.Get("Idempotency-Key"); got != "request-42" {
-		t.Fatalf("caller key = %q", got)
+	first, second := call(t, calls, 0), call(t, calls, 1)
+	if first.body != second.body || first.header.Get("Idempotency-Key") != "request-42" ||
+		second.header.Get("Idempotency-Key") != "request-42" {
+		t.Fatalf("got %#v, then %#v", first, second)
 	}
 }
 
 func TestRawMutationIsFailClosedForRetries(t *testing.T) {
 	client, calls := newTestClient(t, []stub{{
-		status: 429, body: `{"error":"rate_limited"}`, headers: map[string]string{"Retry-After": "0"},
+		status: 503, body: `{"error":"unavailable"}`,
 	}})
 
 	_, err := client.Do(context.Background(), http.MethodPost, "/v1/events", nil,
 		map[string]any{"chartId": "c_1"}, "raw-42")
-	var rateLimit *RateLimitError
-	if !errors.As(err, &rateLimit) {
-		t.Fatalf("want *RateLimitError, got %T", err)
+	var apiError *APIError
+	if !errors.As(err, &apiError) || apiError.Status != 503 {
+		t.Fatalf("want the 503, got %v", err)
 	}
 	if len(*calls) != 1 {
 		t.Fatalf("raw mutation must be single-attempt, got %d attempts", len(*calls))
@@ -1131,7 +1130,7 @@ func TestEventConfigurationBindingContract(t *testing.T) {
 
 func TestEventConfigurationMutationRemainsSingleAttempt(t *testing.T) {
 	client, calls := newTestClient(t, []stub{
-		{status: 429, body: `{"error":"rate_limited"}`, headers: map[string]string{"Retry-After": "0"}},
+		{status: 503, body: `{"error":"unavailable"}`},
 	}, WithMaxRetries(2))
 	_, err := client.Events.UpdateConfigurationBinding(context.Background(), "ev_1",
 		EventConfigurationBindingUpdateParams{ExpectedRevision: 1})
@@ -1142,7 +1141,7 @@ func TestEventConfigurationMutationRemainsSingleAttempt(t *testing.T) {
 
 func TestTicketReleaseMutationsRemainSingleAttempt(t *testing.T) {
 	update, updateCalls := newTestClient(t, []stub{
-		{status: 429, body: `{"error":"rate_limited"}`, headers: map[string]string{"Retry-After": "0"}},
+		{status: 503, body: `{"error":"unavailable"}`},
 	}, WithMaxRetries(2))
 	_, updateErr := update.Events.UpdateTicketReleases(context.Background(), "ev_1", nil)
 	if updateErr == nil || len(*updateCalls) != 1 {
@@ -1150,7 +1149,7 @@ func TestTicketReleaseMutationsRemainSingleAttempt(t *testing.T) {
 	}
 
 	close, closeCalls := newTestClient(t, []stub{
-		{status: 429, body: `{"error":"rate_limited"}`, headers: map[string]string{"Retry-After": "0"}},
+		{status: 503, body: `{"error":"unavailable"}`},
 	}, WithMaxRetries(2))
 	_, closeErr := close.Events.CloseTicketRelease(context.Background(), "ev_1", "rel_0123456789ab")
 	if closeErr == nil || len(*closeCalls) != 1 {

@@ -152,7 +152,7 @@ created, err := client.Seasons.Create(ctx, seatlayer.SeasonCreateParams{
 
 A `202` answer means the work was accepted and is still running: keep the returned
 operation id and poll `RetrieveLifecycle` until it finishes. Bookings,
-cancellations and renewal commits are sent once and never retried by the SDK, so
+cancellations and renewal commits are sent once by the SDK, so
 give each one your own stable id; sending the same id again is safe. A buyer session is sent once too, and repeating it is not safe: if its answer is lost, revoke
 what was created and create one new session.
 
@@ -536,8 +536,35 @@ requests.
 
 ## Reliability
 
-**Retries.** Reads (`GET`/`HEAD`) retry 429, 408 and 5xx with exponential backoff and full jitter;
-`Retry-After` wins when the server sends it. Forty-nine mutations use exact header replay:
+**When the API is slow or away.** The SDK sends a call again after a dropped connection, a time-out,
+and a 408, 429 or 5xx answer. By default it sends it up to five times and waits about 0.5, 1, 2 and
+4 seconds in between, or as long as `Retry-After` says (up to 60 seconds after a 429, up to 10 after
+other answers). The first try of a read gets 5 seconds, because a server that is just starting can
+keep one request waiting while it answers the next one at once. Every other try gets the `Timeout`
+of your `http.Client`, and the whole call `WithTotalTimeout`. Only the wait a 429 asks for may go
+past the default total; a total you set yourself is never passed.
+
+**What is safe to send again.**
+
+| Call | After a lost answer or a 5xx |
+| --- | --- |
+| Reads | Sent again |
+| The 49 changes with exact header replay (below), refunds among them | Sent again with the same `Idempotency-Key`. While the first try is still running, the SDK waits for its answer |
+| `Inventory.Hold`, `Inventory.HoldBestAvailable` | Sent again with a key made for that call, so you get the hold the first try made. A hold with `ReplaceHoldID` is sent once |
+| `Inventory.Book`, `Inventory.BoxOfficeBook` | Sent again: one `BookingRef` books each seat once |
+| `Inventory.Release` | Sent again |
+| Every other change, and `Do` with a change | Sent once |
+
+A change that is sent once still goes out again when it never reached the API (the connection was
+refused) and after a 429, because the API did nothing in both cases.
+
+**When every try fails.** You get the last failure: a `*seatlayer.APIError` with the API's `Status`
+and `Code`, or a `*seatlayer.ConnectionError` when there was no usable answer. After a
+`*seatlayer.ConnectionError` or a 5xx the change may still have been made. For the 49 changes the
+error has `IdempotencyKey`: send the same call with that key to finish it. For a booking send the
+same `BookingRef` again. For any other change, read the state first.
+
+**Exact header replay.** Forty-nine mutations use it:
 `Charts.Create`, `Charts.Copy`, `Templates.InstantiateTemplate`, `Events.Create`,
 `Workspaces.Create`, `PerformanceGroups.Create`, `Seasons.Create`, `Seasons.Update`,
 `Seasons.Delete`, `Seasons.CreatePlan`, `Seasons.UpdatePlan`, `Seasons.DeletePlan`,
@@ -551,14 +578,8 @@ requests.
 `Holders.CreateRenewalCheckout`, `Orders.RefundEventOrder`,
 `Orders.CancelEventOrder`, `EventSeries.Create`, `EventSeries.AddDates`,
 `EventSeries.Update`, `Events.Copy`, `Guests.Add`, `Guests.Import`, `Guests.SendLinks`,
-`Guests.Remind`, and `Guests.GiveToPartner`. Other 4xx responses are never retried.
-
-**Idempotency.** Those 49 replay-backed operations carry an `Idempotency-Key`, generated when you
-do not supply one and reused across attempts. All remaining SDK mutations are single-attempt. Some
-have a server-side domain idempotency contract, but the SDK does not retry them automatically. This
-includes inventory holds and bookings, show-once credential or secret creation, unsupported
-operations, and raw `Do` mutations. Keep `BookingRef` in the booking body for reconciliation, but
-handle an unknown network outcome explicitly instead of automatically repeating the sale.
+`Guests.Remind`, and `Guests.GiveToPartner`. The SDK generates one `Idempotency-Key`, or uses yours,
+and reuses it for every attempt.
 
 ```go
 client.Events.Create(ctx, seatlayer.EventCreateParams{
@@ -569,8 +590,9 @@ client.Events.Create(ctx, seatlayer.EventCreateParams{
 ```go
 client, err := seatlayer.New(
     os.Getenv("SEATLAYER_SECRET_KEY"),
-    seatlayer.WithMaxRetries(3),
-    seatlayer.WithHTTPClient(&http.Client{Timeout: 30 * time.Second}),
+    seatlayer.WithMaxRetries(5),                                       // the most times one call is sent; 1 turns repeats off
+    seatlayer.WithHTTPClient(&http.Client{Timeout: 30 * time.Second}), // one try
+    seatlayer.WithTotalTimeout(time.Minute),                           // the whole call, with every try and wait
 )
 ```
 
@@ -578,8 +600,9 @@ client, err := seatlayer.New(
 
 ## Escape hatch
 
-For surface this SDK does not wrap yet, `Do` keeps auth and error mapping. Raw reads retain the
-read retry policy; raw mutations are always single-attempt because their replay contract is unknown:
+For surface this SDK does not wrap yet, `Do` keeps auth and error mapping. Raw reads are sent
+again like any read. Raw changes are sent once, because the SDK cannot know that an unknown
+operation is safe to repeat:
 
 ```go
 client.Do(ctx, http.MethodPost, "/v1/events/ev_1/some-new-route", nil, map[string]any{"qty": 2}, "")

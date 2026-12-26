@@ -1088,9 +1088,10 @@ func (s *SeasonsService) DeletePlanPerformance(
 	if notify != nil {
 		query.Set("notifyCustomers", strconv.FormatBool(*notify))
 	}
-	return s.client.do(ctx, http.MethodDelete,
+	changed, _, err := s.client.do(ctx, http.MethodDelete,
 		seasonPath(seasonKey, "/plans/"+escape(planKey)+"/performances/"+escape(eventKey)),
-		query, nil, idempotencyKey, true)
+		query, nil, idempotencyKey, repeatReplay)
+	return changed, err
 }
 
 func notifyCustomers(method string, options []SeasonPlanPerformanceOptions) (*bool, error) {

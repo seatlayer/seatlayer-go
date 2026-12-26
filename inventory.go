@@ -52,6 +52,9 @@ type HoldParams struct {
 }
 
 // Hold reserves the named objects.
+//
+// Safe when an answer gets lost: the SDK sends the same hold again and gets the
+// one it already made. A call with ReplaceHoldID is sent once.
 func (s *InventoryService) Hold(ctx context.Context, eventKey string, p HoldParams) (map[string]any, error) {
 	body := params(
 		"labels", sliceOrNil(p.Labels),
@@ -62,7 +65,39 @@ func (s *InventoryService) Hold(ctx context.Context, eventKey string, p HoldPara
 		"ignoreChannelRestrictions", boolOrNil(p.IgnoreChannelRestrictions),
 		"reason", stringOrNil(p.Reason),
 	)
-	return s.client.post(ctx, s.path(eventKey, "/hold"), body, p.IdempotencyKey)
+	if p.ReplaceHoldID != "" {
+		return s.client.post(ctx, s.path(eventKey, "/hold"), body, p.IdempotencyKey)
+	}
+	return s.sendHold(ctx, s.path(eventKey, "/hold"), body, p.IdempotencyKey)
+}
+
+// sendHold sends a hold with a key of its own in the body, made for this call:
+// the API answers a second try with the hold the first one made. The caller's
+// key stays the header it always was, which the API reads for standing places
+// only.
+func (s *InventoryService) sendHold(
+	ctx context.Context, path string, body map[string]any, idempotencyKey string,
+) (map[string]any, error) {
+	body["idempotencyKey"] = newIdempotencyKey()
+	held, _, err := s.client.postSafeToRepeat(ctx, path, body, idempotencyKey)
+	return held, err
+}
+
+// sendBooking sends a booking, which is made once per booking reference however
+// often it arrives. When a try before this answer already made it, "booked"
+// still names its objects.
+func (s *InventoryService) sendBooking(
+	ctx context.Context, path string, body map[string]any, idempotencyKey string,
+) (map[string]any, error) {
+	booking, repeated, err := s.client.postSafeToRepeat(ctx, path, body, idempotencyKey)
+	if err != nil || !repeated {
+		return booking, err
+	}
+	if already, ok := booking["alreadyBooked"].([]any); ok {
+		booked, _ := booking["booked"].([]any)
+		booking["booked"] = append(booked, already...)
+	}
+	return booking, nil
 }
 
 // BestAvailableParams asks us to choose the objects.
@@ -93,7 +128,8 @@ type BestAvailableParams struct {
 // HoldBestAvailable picks the best free objects and holds them.
 //
 // The picker is the one the buyer widget uses, so a phone order and a web order
-// get the same answer for the same inventory.
+// get the same answer for the same inventory. Safe when an answer gets lost,
+// like Hold.
 func (s *InventoryService) HoldBestAvailable(
 	ctx context.Context, eventKey string, p BestAvailableParams,
 ) (map[string]any, error) {
@@ -109,7 +145,7 @@ func (s *InventoryService) HoldBestAvailable(
 		"preferAisle", boolOrNil(p.PreferAisle),
 		"accessibility", sliceOrNil(p.Accessibility),
 	)
-	return s.client.post(ctx, s.path(eventKey, "/best-available"), body, p.IdempotencyKey)
+	return s.sendHold(ctx, s.path(eventKey, "/best-available"), body, p.IdempotencyKey)
 }
 
 // BookBestAvailable picks and books in one call — the box-office shape.
@@ -179,11 +215,15 @@ func (s *InventoryService) RetrieveHold(
 }
 
 // Release frees held objects before the TTL expires.
+//
+// Sent again when an answer gets lost: "released" is then empty if the first try
+// had already freed them.
 func (s *InventoryService) Release(
 	ctx context.Context, eventKey string, labels []string, holdID string,
 ) (map[string]any, error) {
-	return s.client.post(ctx, s.path(eventKey, "/release"),
+	released, _, err := s.client.postSafeToRepeat(ctx, s.path(eventKey, "/release"),
 		params("labels", labels, "holdId", holdID), "")
+	return released, err
 }
 
 // BookParams books either a held selection or labels outright.
@@ -204,7 +244,8 @@ type BookParams struct {
 	BlockRef string
 }
 
-// Book confirms a sale.
+// Book confirms a sale. A booking whose answer gets lost is sent again: one
+// booking reference books each seat once.
 func (s *InventoryService) Book(ctx context.Context, eventKey string, p BookParams) (map[string]any, error) {
 	bookingRef, err := normalizeBookingRef(p.BookingRef)
 	if err != nil {
@@ -219,7 +260,7 @@ func (s *InventoryService) Book(ctx context.Context, eventKey string, p BookPara
 		"reason", stringOrNil(p.Reason),
 		"blockRef", stringOrNil(p.BlockRef),
 	)
-	return s.client.post(ctx, s.path(eventKey, "/book"), body, p.IdempotencyKey)
+	return s.sendBooking(ctx, s.path(eventKey, "/book"), body, p.IdempotencyKey)
 }
 
 // BoxOfficeBook books named objects as a box-office sale.
@@ -230,7 +271,7 @@ func (s *InventoryService) BoxOfficeBook(
 	if err != nil {
 		return nil, err
 	}
-	return s.client.post(ctx, s.path(eventKey, "/box-book"),
+	return s.sendBooking(ctx, s.path(eventKey, "/box-book"),
 		params("labels", labels, "bookingRef", ref), "")
 }
 

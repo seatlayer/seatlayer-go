@@ -3,6 +3,7 @@ package seatlayer
 import (
 	"bufio"
 	"context"
+	"crypto/x509"
 	"errors"
 	"io"
 	"net"
@@ -101,7 +102,7 @@ func TestSingleAttemptMutationIsNotResentOnAClosedConnection(t *testing.T) {
 	mutations := []func() error{
 		func() error {
 			_, err := client.Inventory.Hold(ctx, "gala", HoldParams{
-				Labels: []string{"A-1"}, IdempotencyKey: "order-1",
+				Labels: []string{"A-1"}, ReplaceHoldID: "h_0", IdempotencyKey: "order-1",
 			})
 			return err
 		},
@@ -150,27 +151,27 @@ func TestCutAnswers(t *testing.T) {
 	}
 }
 
-func TestRetryDelay(t *testing.T) {
+func TestAnswerWait(t *testing.T) {
 	for _, c := range []struct {
-		status     int
-		retryAfter float64
-		want       time.Duration
-		retry      bool
+		status, failures int
+		retryAfter       float64
+		least, most      time.Duration
+		retry            bool
 	}{
-		{503, 5, 5 * time.Second, true},
-		{503, 600, 0, false},
-		{429, 60, time.Minute, true},
-		{429, 3600, 0, false},
-		{429, -1, time.Second, true},
+		{503, 1, 5, 5 * time.Second, 6 * time.Second, true},
+		{503, 1, 600, 0, 0, false},
+		{429, 1, 60, time.Minute, time.Minute + time.Second, true},
+		{429, 1, 3600, 0, 0, false},
+		{429, 1, -1, time.Second, 1250 * time.Millisecond, true},
+		{500, 1, -1, 500 * time.Millisecond, 625 * time.Millisecond, true},
+		{500, 3, 0, 2 * time.Second, 2500 * time.Millisecond, true},
+		{500, 40, -1, 8 * time.Second, 9 * time.Second, true},
 	} {
-		got, retry := retryDelay(c.status, 0, c.retryAfter)
-		if got != c.want || retry != c.retry {
-			t.Errorf("retryDelay(%d, %v) = %v, %v; want %v, %v",
-				c.status, c.retryAfter, got, retry, c.want, c.retry)
+		got, retry := answerWait(c.status, c.failures, c.retryAfter)
+		if got < c.least || got > c.most || retry != c.retry {
+			t.Errorf("answerWait(%d, %d, %v) = %v, %v; want %v to %v, %v",
+				c.status, c.failures, c.retryAfter, got, retry, c.least, c.most, c.retry)
 		}
-	}
-	if wait, retry := retryDelay(500, 2, -1); !retry || wait > time.Second {
-		t.Errorf("got %v, %v; want jitter up to a second", wait, retry)
 	}
 }
 
@@ -204,4 +205,40 @@ func TestVersionIsTheOneTheChangelogReleases(t *testing.T) {
 	if release == nil || string(release[1]) != Version {
 		t.Fatalf("CHANGELOG.md starts with %q, Version is %q", release, Version)
 	}
+}
+
+// Over HTTP/2 a request that gets no answer leaves its connection open, and the
+// next one would wait on it too.
+func TestTheDefaultTransportSpeaksHTTP1(t *testing.T) {
+	protocols := make(chan string, 1)
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		protocols <- r.Proto
+	}))
+	server.EnableHTTP2 = true
+	server.StartTLS()
+	defer server.Close()
+
+	client, err := New("sk_test_abc", WithBaseURL(server.URL), WithHTTPClient(&http.Client{Timeout: time.Second}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	client.httpClient.Transport.(*http.Transport).TLSClientConfig.RootCAs = certificatesOf(server)
+	if _, err := client.Ready(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if protocol := <-protocols; protocol != "HTTP/1.1" {
+		t.Errorf("the request went out as %s, want HTTP/1.1", protocol)
+	}
+
+	own := &http.Transport{}
+	client, err = New("sk_test_abc", WithHTTPClient(&http.Client{Transport: own}))
+	if err != nil || client.httpClient.Transport != own {
+		t.Errorf("got transport %v (%v), want the one that was supplied", client.httpClient.Transport, err)
+	}
+}
+
+func certificatesOf(server *httptest.Server) *x509.CertPool {
+	pool := x509.NewCertPool()
+	pool.AddCert(server.Certificate())
+	return pool
 }

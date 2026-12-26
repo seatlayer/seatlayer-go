@@ -22,6 +22,9 @@ type operationCase struct {
 	body string
 	// replay marks header-replay operations, which must carry an Idempotency-Key.
 	replay bool
+	// safe marks other mutations that are sent again after a failure. A hold
+	// among them carries a key made for that call in its body.
+	safe bool
 	// key, when set, is the caller key the request must carry unchanged.
 	key      string
 	status   int
@@ -464,6 +467,20 @@ func assertJSONBody(t *testing.T, got, want string) {
 	}
 }
 
+func withoutHoldKey(t *testing.T, body string) string {
+	t.Helper()
+	var sent map[string]any
+	if err := json.Unmarshal([]byte(body), &sent); err != nil {
+		t.Fatal(err)
+	}
+	if key, _ := sent["idempotencyKey"].(string); len(key) != 36 {
+		t.Fatalf("a hold must carry a key made for that call, got %q", key)
+	}
+	delete(sent, "idempotencyKey")
+	left, _ := json.Marshal(sent)
+	return string(left)
+}
+
 func TestSeason2aOperationsCoverTheSpec(t *testing.T) {
 	counts := map[string]int{}
 	for _, tc := range newOperationCases() {
@@ -494,6 +511,9 @@ func assertExactRequests(t *testing.T, cases []operationCase) {
 			if line := requestLine(got); line != tc.want {
 				t.Fatalf("request = %q, want %q", line, tc.want)
 			}
+			if strings.HasPrefix(tc.name, "Hold") && tc.safe {
+				got.body = withoutHoldKey(t, got.body)
+			}
 			assertJSONBody(t, got.body, tc.body)
 			if tc.body != "" && got.header.Get("Content-Type") != "application/json" {
 				t.Fatalf("Content-Type = %q", got.header.Get("Content-Type"))
@@ -515,17 +535,18 @@ func TestSeason2aOperationsRetryOnlyWhenReplaySafe(t *testing.T) {
 	assertRetryOnlyWhenReplaySafe(t, newOperationCases())
 }
 
-// Header-replay operations retry with the same key; reads retry; every other
-// mutation (domain-exact and unsupported alike) is single-attempt.
+// After a server error, header-replay operations go out again with the same key,
+// and so do reads and the mutations that are safe to repeat. Every other mutation
+// (domain-exact and unsupported alike) is sent once.
 func assertRetryOnlyWhenReplaySafe(t *testing.T, cases []operationCase) {
 	t.Helper()
 	for _, tc := range cases {
 		t.Run(tc.group+"/"+tc.name, func(t *testing.T) {
-			limited := stub{status: 429, body: `{"error":"rate_limited"}`, headers: map[string]string{"Retry-After": "0"}}
-			client, calls := newTestClient(t, []stub{limited, tc.stub()})
+			away := stub{status: 503, body: `{"error":"unavailable"}`}
+			client, calls := newTestClient(t, []stub{away, tc.stub()})
 			_, err := tc.call(context.Background(), client)
 			read := strings.HasPrefix(tc.want, "GET ")
-			if tc.replay || read {
+			if tc.replay || tc.safe || read {
 				if err != nil {
 					t.Fatalf("retried call failed: %v", err)
 				}
@@ -538,9 +559,9 @@ func assertRetryOnlyWhenReplaySafe(t *testing.T, cases []operationCase) {
 				}
 				return
 			}
-			var limitedErr *RateLimitError
-			if !errors.As(err, &limitedErr) {
-				t.Fatalf("want RateLimitError, got %v", err)
+			var apiErr *APIError
+			if !errors.As(err, &apiErr) || apiErr.Status != 503 {
+				t.Fatalf("want the 503, got %v", err)
 			}
 			if len(*calls) != 1 {
 				t.Fatalf("single-attempt operation made %d attempts", len(*calls))

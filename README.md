@@ -37,13 +37,23 @@ view from each seat (3D for venues up to 60,000 seats; the 2D map benchmarked at
 ## Install the Go seat booking SDK
 
 ```bash
-go get github.com/seatlayer/seatlayer-go@v0.12.0
+go get github.com/seatlayer/seatlayer-go@v1.0.0
 ```
 
 The module resolves straight from this repository through the Go module proxy, so there is no
 registry account to create; the API reference is published on
 [pkg.go.dev](https://pkg.go.dev/github.com/seatlayer/seatlayer-go). Requires Go 1.23 or newer (for range-over-func iterators). **No dependencies**: standard library
 only.
+
+### Versions
+
+From 1.0.0 on, a 1.x update can add calls, options and answer fields, but it never removes or
+renames one, so your code keeps working. An update may drop a Go version that its makers no longer
+support.
+
+**Coming from 0.x?** Run `go get github.com/seatlayer/seatlayer-go@v1.0.0`. The import path stays
+the same. The [changelog](https://github.com/seatlayer/seatlayer-go/blob/main/CHANGELOG.md) says
+what to check in your code.
 
 ## Quick start
 
@@ -534,7 +544,7 @@ case err != nil:
 | `ConnectionError` | none | No answer: DNS, TLS, socket, context deadline (unwraps) |
 
 Every API error carries `Status`, `Code`, `Body`, and `RequestID`. Quote the request id in support
-requests.
+requests. `errors.As` with a `*seatlayer.APIError` finds all of them, the types above included.
 
 ## Reliability
 

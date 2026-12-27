@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -374,6 +375,24 @@ func TestSurfacesRequestID(t *testing.T) {
 	var apiErr *APIError
 	if !errors.As(err, &apiErr) || apiErr.RequestID != "req_9" {
 		t.Fatalf("want request id req_9, got %v", err)
+	}
+}
+
+// One check for any API error has to find the specific types too, not only the
+// answers that have no type of their own.
+func TestAPIErrorMatchesEveryStatus(t *testing.T) {
+	for _, status := range []int{400, 401, 403, 404, 409, 422, 429, 500} {
+		err := errorFromResponse(
+			status, map[string]any{"error": "some_code"}, "req_1", 2, "key_1")
+		wrapped := fmt.Errorf("booking: %w", err)
+		var apiErr *APIError
+		if !errors.As(wrapped, &apiErr) {
+			t.Fatalf("%d is not found as *APIError: %T", status, err)
+		}
+		if apiErr.Status != status || apiErr.Code != "some_code" || apiErr.RequestID != "req_1" ||
+			apiErr.IdempotencyKey != "key_1" {
+			t.Fatalf("%d lost its fields: %+v", status, apiErr)
+		}
 	}
 }
 

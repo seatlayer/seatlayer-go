@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.0.0 (unreleased)
+## 1.0.0 (2026-12-27)
 
 - The first stable version. From here on, a 1.x update can add calls, options and answer fields,
   but it never removes or renames one.

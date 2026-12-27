@@ -39,7 +39,7 @@ func TestSeasonDateCancelVoidJobIDAndHolderImportRowsPerCall(t *testing.T) {
 }
 
 func TestSeasonsMapAll90OperationsAndReplayClasses(t *testing.T) {
-	const seasonOperations = 94
+	const seasonOperations = 104
 	responses := make([]stub, seasonOperations)
 	for i := range responses {
 		responses[i] = stub{status: 200, body: `{}`}
@@ -97,7 +97,7 @@ func TestSeasonsMapAll90OperationsAndReplayClasses(t *testing.T) {
 	_, _ = client.Seasons.ListAudit(ctx, key)
 	_, _ = client.Seasons.ExportSupportSnapshot(ctx, key)
 
-	// The 46 operations added in Season platform slices 2a, 2.11, 2.20 and 2.8 and season seats, from the shared table.
+	// The 56 operations added in Season platform slices 2a, 2.11, 2.20 and 2.8 and season seats, from the shared table.
 	var added []operationCase
 	for _, tc := range newOperationCases() {
 		if tc.group == "seasons" {

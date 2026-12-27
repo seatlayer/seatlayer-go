@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.0.0 (2026-12-27)
+
+- The first stable version. From here on, a 1.x update can add calls, options and answer fields,
+  but it never removes or renames one.
+- Coming from 0.13.0, your code needs no change, unless you look for `*APIError` before a specific
+  type: see the fix below. From an older version, read the notes of the versions in between.
+- New: ten calls for the sales channels of a season, which keep the same seats on every date for
+  members, a sponsor or your own shop. `Seasons.CreateChannel` makes one,
+  `Seasons.UpdateChannelAssignments` gives it seats, and `Seasons.CreateAccessLink` makes a private
+  link that sells them. Others list, change, give seats back, and end a channel or a link.
+- New: `Seasons.CreateBuyerAccessSession` takes `ChannelIDs`, the season channels a buyer may take
+  seats from.
+- Fixed: `errors.As` with an `*APIError` now finds every API error. Before, it missed a 401, 403, 404,
+  409, 422 and 429, which are `*AuthError`, `*NotFoundError`, `*ConflictError`, `*ValidationError`
+  and `*RateLimitError`. In a `switch`, test for these types before `*APIError`.
+
 ## 0.13.0 (2026-12-26)
 
 - Stronger when the API is slow or away for a moment. A call is sent up to five times (was three),

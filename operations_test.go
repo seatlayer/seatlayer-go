@@ -120,6 +120,39 @@ func newOperationCases() []operationCase {
 		{group: "seasons", name: "ReplaceTables", call: func(ctx context.Context, c *Client) (any, error) {
 			return c.Seasons.ReplaceTables(ctx, season, SeasonTablesParams{CategoryKeys: []string{"club_tables"}})
 		}, want: "PUT " + seasonBase + "/tables", body: `{"categoryKeys":["club_tables"]}`, replay: true},
+		{group: "seasons", name: "ListChannels", call: func(ctx context.Context, c *Client) (any, error) {
+			return c.Seasons.ListChannels(ctx, season)
+		}, want: "GET " + seasonBase + "/channels"},
+		{group: "seasons", name: "CreateChannel", call: func(ctx context.Context, c *Client) (any, error) {
+			return c.Seasons.CreateChannel(ctx, season, SeasonChannelCreateParams{
+				Name: "Members", AccessIntent: "hosted_link", ReleaseAt: 1812960000000, IdempotencyKey: "channel-1",
+			})
+		}, want: "POST " + seasonBase + "/channels", body: `{"name":"Members","accessIntent":"hosted_link","releaseAt":1812960000000}`,
+			replay: true, key: "channel-1", status: 201},
+		{group: "seasons", name: "UpdateChannel", call: func(ctx context.Context, c *Client) (any, error) {
+			return c.Seasons.UpdateChannel(ctx, season, "chn/1", SeasonChannelUpdateParams{ReleaseAt: FieldNull[int64]()})
+		}, want: "PATCH " + seasonBase + "/channels/chn%2F1", body: `{"releaseAt":null}`},
+		{group: "seasons", name: "ListChannelSeats", call: func(ctx context.Context, c *Client) (any, error) {
+			return c.Seasons.ListChannelSeats(ctx, season)
+		}, want: "GET " + seasonBase + "/channels/seats"},
+		{group: "seasons", name: "UpdateChannelAssignments", call: func(ctx context.Context, c *Client) (any, error) {
+			return c.Seasons.UpdateChannelAssignments(ctx, season, "", []string{"F-1", "F-2"})
+		}, want: "POST " + seasonBase + "/channels/assignments", body: `{"channelId":null,"labels":["F-1","F-2"]}`},
+		{group: "seasons", name: "GiveBackChannelSeats", call: func(ctx context.Context, c *Client) (any, error) {
+			return c.Seasons.GiveBackChannelSeats(ctx, season, "chn/1")
+		}, want: "POST " + seasonBase + "/channels/chn%2F1/give-back"},
+		{group: "seasons", name: "ArchiveChannel", call: func(ctx context.Context, c *Client) (any, error) {
+			return c.Seasons.ArchiveChannel(ctx, season, "chn/1")
+		}, want: "POST " + seasonBase + "/channels/chn%2F1/archive"},
+		{group: "seasons", name: "CreateAccessLink", call: func(ctx context.Context, c *Client) (any, error) {
+			return c.Seasons.CreateAccessLink(ctx, season, "chn/1", SeasonAccessLinkCreateParams{Label: "Newsletter", MaxQuantity: 4})
+		}, want: "POST " + seasonBase + "/channels/chn%2F1/access-links", body: `{"label":"Newsletter","maxQuantity":4}`, status: 201},
+		{group: "seasons", name: "ListAccessLinks", call: func(ctx context.Context, c *Client) (any, error) {
+			return c.Seasons.ListAccessLinks(ctx, season, "chn/1")
+		}, want: "GET " + seasonBase + "/channels/chn%2F1/access-links"},
+		{group: "seasons", name: "RevokeAccessLink", call: func(ctx context.Context, c *Client) (any, error) {
+			return c.Seasons.RevokeAccessLink(ctx, season, "chn/1", "lnk/1", true)
+		}, want: "DELETE " + seasonBase + "/channels/chn%2F1/access-links/lnk%2F1?endActiveSessions=1"},
 		{group: "seasons", name: "ListPrices", call: func(ctx context.Context, c *Client) (any, error) {
 			return c.Seasons.ListPrices(ctx, season)
 		}, want: "GET " + seasonBase + "/prices"},
@@ -501,9 +534,9 @@ func TestSeason2aOperationsCoverTheSpec(t *testing.T) {
 	for _, tc := range newOperationCases() {
 		counts[tc.group]++
 	}
-	want := map[string]int{"seasons": 46, "holders": 14, "orders": 9, "eventSales": 14, "eventSeries": 5}
+	want := map[string]int{"seasons": 56, "holders": 14, "orders": 9, "eventSales": 14, "eventSeries": 5}
 	if !reflect.DeepEqual(counts, want) {
-		t.Fatalf("operation cases per group = %v, want %v (88 in all)", counts, want)
+		t.Fatalf("operation cases per group = %v, want %v (98 in all)", counts, want)
 	}
 }
 

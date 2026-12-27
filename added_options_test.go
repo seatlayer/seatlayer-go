@@ -159,9 +159,10 @@ func addedOptionCases() []operationCase {
 				Purpose:          "rehearsal",
 				BuyerEmail:       FieldValue("sarah@example.com"),
 				BuyerName:        FieldNull[string](),
+				ChannelIDs:       []string{"chn_1"},
 			})
 		}, want: "POST /v1/seasons/se_1/buyer-access-sessions",
-			body: `{"allowedOrigin":"https://app.example","includePublic":true,"planActivationId":"pa_1",` +
+			body: `{"channelIds":["chn_1"],"allowedOrigin":"https://app.example","includePublic":true,"planActivationId":"pa_1",` +
 				`"purpose":"rehearsal","buyerEmail":"sarah@example.com","buyerName":null}`},
 		{group: "seasons", name: "CreateAmendment", call: func(ctx context.Context, c *Client) (any, error) {
 			return c.Seasons.CreateAmendment(ctx, "se_1", SeasonAmendmentParams{

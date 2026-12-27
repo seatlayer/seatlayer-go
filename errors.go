@@ -14,6 +14,9 @@ import (
 //	if errors.As(err, &conflict) && conflict.SoldOut() {
 //		return offerAlternativeDates()
 //	}
+//
+// errors.As with *APIError finds every API error, the specific types included.
+// Test for the specific types first when you want both.
 type APIError struct {
 	// Status is the HTTP status the API answered with.
 	Status int
@@ -88,6 +91,21 @@ type RateLimitError struct {
 	// RetryAfter is how long to wait, in seconds.
 	RetryAfter float64
 }
+
+// Unwrap lets errors.As find any API error as an *APIError.
+func (e *AuthError) Unwrap() error { return &e.APIError }
+
+// Unwrap lets errors.As find any API error as an *APIError.
+func (e *NotFoundError) Unwrap() error { return &e.APIError }
+
+// Unwrap lets errors.As find any API error as an *APIError.
+func (e *ConflictError) Unwrap() error { return &e.APIError }
+
+// Unwrap lets errors.As find any API error as an *APIError.
+func (e *ValidationError) Unwrap() error { return &e.APIError }
+
+// Unwrap lets errors.As find any API error as an *APIError.
+func (e *RateLimitError) Unwrap() error { return &e.APIError }
 
 // ConnectionError means the request never got an answer: DNS, TLS, socket, or
 // a context deadline.
